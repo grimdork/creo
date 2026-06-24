@@ -55,7 +55,7 @@ Detailed references live in the `docs/` directory:
 | Python | [docs/python.md](docs/python.md) |
 | Node / TypeScript | [docs/node.md](docs/node.md) |
 | Java / Kotlin / Gradle | [docs/java.md](docs/java.md) |
-| OCI container images | [docs/oci.md](docs/oci.md) |
+| OCI container images | [docs/oci.md](docs/oci.md) — `image=` overrides the repo/image name independently of the target name |
 | Release archives | [docs/archive.md](docs/archive.md) |
 | Debian packages | [docs/deb.md](docs/deb.md) |
 | RPM packages | [docs/rpm.md](docs/rpm.md) |
