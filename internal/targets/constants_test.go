@@ -1032,8 +1032,8 @@ version = "0.1.0"
 	if trg.Bin != "build/release/myapp" {
 		t.Fatalf("expected bin 'build/release/myapp', got %q", trg.Bin)
 	}
-	if trg.Sources != "*.rs Cargo.toml Cargo.lock" {
-		t.Fatalf("expected sources '*.rs Cargo.toml Cargo.lock', got %q", trg.Sources)
+	if trg.Sources != "src/**/*.rs Cargo.toml Cargo.lock" {
+		t.Fatalf("expected sources 'src/**/*.rs Cargo.toml Cargo.lock', got %q", trg.Sources)
 	}
 	if len(trg.Cmds) == 0 {
 		t.Fatal("expected at least one cmd")

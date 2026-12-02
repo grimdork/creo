@@ -33,6 +33,8 @@ func (tr *TargetResults) Add(name, status string, dur time.Duration, err error) 
 
 // Print writes the summary table to stdout.
 func (tr *TargetResults) Print() {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
 	if len(tr.res) == 0 {
 		return
 	}
@@ -60,6 +62,6 @@ func (tr *TargetResults) Print() {
 		}
 		fmt.Fprintf(&b, "%-*s  %-9s  %s\n", maxName, r.Name, dur, statusStr)
 	}
-	fx.Fprint(os.Stdout, b.String())
+	fx.Fprint(os.Stdout, "{}", b.String())
 	fx.Println("")
 }

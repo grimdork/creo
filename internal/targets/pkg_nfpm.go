@@ -97,18 +97,17 @@ func applyNfpm(f *fiat.File, t *fiat.Target, packager, ext string) {
 
 	yamlContent := buildNfpmYAML(t, proj, ver, p)
 
+	cfgFile := ".creo/$THIS-$arch.yaml"
 	cmds := []string{
 		"mkdir -p .creo",
-		"cat > .creo/$THIS.yaml << 'YAML'",
-		yamlContent,
-		"YAML",
-		"nfpm pkg --config .creo/$THIS.yaml --packager " + packager + " --target $bin",
-		"rm -f .creo/$THIS.yaml",
+		"cat > " + cfgFile + " << 'YAML'\n" + yamlContent + "YAML",
+		"nfpm pkg --config " + cfgFile + " --packager " + packager + " --target $bin",
+		"rm -f " + cfgFile,
 	}
 
 	t.Cmds = cmds
 	if len(t.Tmp) == 0 {
-		t.Tmp = []string{".creo/$THIS.yaml"}
+		t.Tmp = []string{".creo/$THIS-*.yaml"}
 	}
 }
 

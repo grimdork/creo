@@ -90,7 +90,7 @@ func applyRust(f *fiat.File, t *fiat.Target) {
 	t.Bin = expandBin(f, t, defBin)
 
 	if t.Sources == "" {
-		t.Sources = "*.rs Cargo.toml Cargo.lock"
+		t.Sources = "src/**/*.rs Cargo.toml Cargo.lock"
 	}
 
 	if len(t.Tmp) == 0 {
@@ -99,13 +99,11 @@ func applyRust(f *fiat.File, t *fiat.Target) {
 
 	if len(t.Cmds) == 0 {
 		release := " --release"
-		cargoDir := "target/release"
-		binSubDir := bd + "/release"
+		profile := "release"
 		if isDebug(t) {
 			release = ""
-			cargoDir = "target/debug"
-			binSubDir = bd + "/debug"
+			profile = "debug"
 		}
-		t.Cmds = append(t.Cmds, "$CARGO build"+release+" $args 2>&1 && mkdir -p "+binSubDir+" && cp "+cargoDir+"/$PROJECT $bin")
+		t.Cmds = append(t.Cmds, `$CARGO build`+release+` $args 2>&1 && mkdir -p "$(dirname "$bin")" && cp "target/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}`+profile+`/$PROJECT" "$bin"`)
 	}
 }

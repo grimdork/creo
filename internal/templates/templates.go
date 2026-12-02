@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -48,14 +49,14 @@ func ResolveTemplate(lang, name string) (*Template, error) {
 	}
 
 	userPath := filepath.Join(ud, lang, name)
-	if !strings.HasPrefix(userPath, ud) {
+	if !strings.HasPrefix(userPath, ud+string(filepath.Separator)) {
 		return nil, fmt.Errorf("invalid template path")
 	}
 	if fi, err := os.Stat(userPath); err == nil && fi.IsDir() {
 		return loadTemplate(userPath)
 	}
 
-	embedPath := filepath.Join("embedded", lang, name)
+	embedPath := path.Join("embedded", lang, name)
 	if _, err := fs.Stat(embeddedTemplates, embedPath); err == nil {
 		return loadEmbeddedTemplate(embedPath)
 	}

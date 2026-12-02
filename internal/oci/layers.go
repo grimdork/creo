@@ -2,6 +2,7 @@ package oci
 
 import (
 	"archive/tar"
+	"bytes"
 	"fmt"
 	"io"
 	"net/http"
@@ -34,13 +35,8 @@ func directoryLayer(srcDir, appDir string) (v1.Layer, error) {
 		appDir = "/app"
 	}
 
-	tmp, err := os.CreateTemp("", "creo-layer-*.tar")
-	if err != nil {
-		return nil, fmt.Errorf("creating temp file: %w", err)
-	}
-	tmpPath := tmp.Name()
-
-	tw := tar.NewWriter(tmp)
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
 
 	walkErr := filepath.WalkDir(srcDir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -60,7 +56,15 @@ func directoryLayer(srcDir, appDir string) (v1.Layer, error) {
 			return err
 		}
 
-		header, err := tar.FileInfoHeader(fi, "")
+		link := ""
+		if fi.Mode()&os.ModeSymlink != 0 {
+			link, err = os.Readlink(path)
+			if err != nil {
+				return err
+			}
+		}
+
+		header, err := tar.FileInfoHeader(fi, link)
 		if err != nil {
 			return err
 		}
@@ -74,7 +78,7 @@ func directoryLayer(srcDir, appDir string) (v1.Layer, error) {
 		if err := tw.WriteHeader(header); err != nil {
 			return err
 		}
-		if !fi.IsDir() {
+		if fi.Mode().IsRegular() {
 			data, err := os.ReadFile(path)
 			if err != nil {
 				return err
@@ -85,15 +89,16 @@ func directoryLayer(srcDir, appDir string) (v1.Layer, error) {
 		}
 		return nil
 	})
-	tw.Close()
-	tmp.Close()
+	if closeErr := tw.Close(); closeErr != nil && walkErr == nil {
+		walkErr = closeErr
+	}
 	if walkErr != nil {
-		os.Remove(tmpPath)
 		return nil, fmt.Errorf("taring %q: %w", srcDir, walkErr)
 	}
 
+	raw := buf.Bytes()
 	return tarball.LayerFromOpener(func() (io.ReadCloser, error) {
-		return os.Open(tmpPath)
+		return io.NopCloser(bytes.NewReader(raw)), nil
 	})
 }
 

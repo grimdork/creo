@@ -9,6 +9,6 @@ import (
 var version string
 
 func fail(err error) {
-	fx.Fprint(os.Stderr, "{red}Error: {}{}{@}\n", err)
+	fx.Fprint(os.Stderr, "{red}Error: {}{@}\n", err)
 	os.Exit(1)
 }

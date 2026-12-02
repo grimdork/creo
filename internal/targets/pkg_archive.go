@@ -27,31 +27,32 @@ func applyArchive(f *fiat.File, t *fiat.Target) {
 	t.Bin = expandBin(f, t, defBin)
 
 	dep := firstDep(t)
+	staging := ".creo/$THIS-$os-$arch-staging"
 	cmds := []string{
-		"mkdir -p .creo/$THIS-staging",
-		"cp $OUTPUT_" + dep + " .creo/$THIS-staging/$PROJECT",
-		"chmod +x .creo/$THIS-staging/$PROJECT",
+		"mkdir -p " + staging,
+		"cp $OUTPUT_" + dep + " " + staging + "/$PROJECT",
+		"chmod +x " + staging + "/$PROJECT",
 	}
 
 	for _, ef := range m.Files {
 		dstName := filepath.Base(ef.Dst)
-		cmds = append(cmds, "cp "+ef.Src+" .creo/$THIS-staging/"+dstName)
+		cmds = append(cmds, "cp "+ef.Src+" "+staging+"/"+dstName)
 	}
 
 	cmds = append(cmds,
-		"test -f README.md && cp README.md .creo/$THIS-staging/ || true",
-		"test -f LICENSE && cp LICENSE .creo/$THIS-staging/ || true",
+		"test -f README.md && cp README.md "+staging+"/ || true",
+		"test -f LICENSE && cp LICENSE "+staging+"/ || true",
 	)
 
 	if format == "zip" {
-		cmds = append(cmds, "(cd .creo/$THIS-staging && zip -r ../../$bin .)")
+		cmds = append(cmds, `out="$bin"; case "$out" in /*) ;; *) out="$PWD/$out" ;; esac; (cd `+staging+` && zip -r "$out" .)`)
 	} else {
-		cmds = append(cmds, "tar -czf $bin -C .creo/$THIS-staging .")
+		cmds = append(cmds, "tar -czf $bin -C "+staging+" .")
 	}
-	cmds = append(cmds, "rm -rf .creo/$THIS-staging")
+	cmds = append(cmds, "rm -rf "+staging)
 
 	t.Cmds = cmds
 	if len(t.Tmp) == 0 {
-		t.Tmp = []string{".creo/$THIS-staging"}
+		t.Tmp = []string{".creo/$THIS-*-staging"}
 	}
 }

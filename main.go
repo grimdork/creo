@@ -45,9 +45,14 @@ func main() {
 	opt.SetPositional("targets", "Targets to run or clean", nil, false, arg.VarStringSlice)
 
 	if err := opt.Parse(os.Args[1:]); err != nil {
-		if !errors.Is(err, arg.ErrNonFatal) {
-			fail(err)
+		if errors.Is(err, arg.ErrNonFatal) {
+			return
 		}
+		fail(err)
+	}
+
+	if opt.GetBool("no-color") || opt.GetBool("no-colour") {
+		os.Setenv("NO_COLOR", "1")
 	}
 
 	switch {

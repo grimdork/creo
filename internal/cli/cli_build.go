@@ -45,15 +45,24 @@ func RunBuild(opt *arg.Options) error {
 	}
 
 	if opts.Recursive {
-		err := runner.RunRecursive(".", names[0], opts)
-		if opts.Verbose || err != nil {
+		var errCount int
+		for _, name := range names {
+			if err := runner.RunRecursive(".", name, opts); err != nil {
+				fx.Fprint(os.Stderr, "{red}Error: {}{@}\n", err)
+				errCount++
+				if !opts.KeepGoing {
+					break
+				}
+			}
+		}
+		if opts.Verbose || errCount > 0 {
 			results.Print()
 		}
 		if opt.GetBool("cache-stats") {
 			cacheStats.Print()
 		}
-		if err != nil {
-			return fmt.Errorf("recursive build: %w", err)
+		if errCount > 0 {
+			return fmt.Errorf("recursive build: some targets failed")
 		}
 		return nil
 	}

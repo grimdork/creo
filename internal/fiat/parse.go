@@ -278,9 +278,12 @@ func Parse(path string) (*File, error) {
 		f.Vars["DIR"] = &Var{Name: "DIR", Value: dir}
 	}
 
-	// Eager expansion pass: resolve $(var) references for all := assignments.
-	for _, v := range f.Vars {
-		if v.Eager {
+	// Eager expansion pass: resolve $(var) references for all := assignments in declaration order.
+	for _, seg := range f.segs {
+		if seg.kind != segVar {
+			continue
+		}
+		if v, ok := f.Vars[seg.varName]; ok && v.Eager {
 			v.Value = Expand(v.Value, f.Vars, 0)
 		}
 	}

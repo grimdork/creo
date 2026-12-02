@@ -282,9 +282,16 @@ func saveToCache(img v1.Image, path string) error {
 	h := sha256.Sum256(raw)
 	digest := "sha256:" + hex.EncodeToString(h[:])
 
-	tmpPath := path + ".tmp"
+	tmpFile, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmpFile.Name()
+	tmpFile.Close()
+
 	ref, err := name.NewTag("creo-cache:latest")
 	if err != nil {
+		os.Remove(tmpPath)
 		return err
 	}
 	if err := tarball.WriteToFile(tmpPath, ref, img); err != nil {

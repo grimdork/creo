@@ -162,10 +162,15 @@ func (r *remoteCache) uploadManifest(hash, comboKey, localCacheJSON string) erro
 	return nil
 }
 
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
 func remoteEnsureDir(r *remoteCache, dir string) {
-	mkdirCmd := exec.Command("ssh", r.user+"@"+r.host, "mkdir", "-p", filepath.Join(r.path, dir))
+	remoteDir := filepath.Join(r.path, dir)
+	mkdirCmd := exec.Command("ssh", "--", r.user+"@"+r.host, "mkdir -p "+shellQuote(remoteDir))
 	if err := mkdirCmd.Run(); err != nil {
-		fx.Fprint(os.Stderr, "  {warning}remote mkdir {:q}: {}{@}\n", filepath.Join(r.path, dir), err)
+		fx.Fprint(os.Stderr, "  {warning}remote mkdir {:q}: {}{@}\n", remoteDir, err)
 	}
 }
 

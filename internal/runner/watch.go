@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 
 	"github.com/grimdork/climate/fx"
@@ -29,7 +30,6 @@ func RunWatch(f *fiat.File, name string, opts RunOpts) {
 
 	if err := RunTarget(f, name, opts); err != nil {
 		fx.Fprint(os.Stderr, "{red}error: {}{@}\n", err)
-		return
 	}
 
 	fx.Println(`{cyan}Watching target "{}" for changes...{@}`, name)
@@ -46,6 +46,9 @@ func RunWatch(f *fiat.File, name string, opts RunOpts) {
 				fx.Fprint(os.Stderr, "  {red}re-parse: {}{@}\n", err)
 			}
 			continue
+		}
+		if opts.BuildDir != "" {
+			curFiat.Vars["BUILDDIR"] = &fiat.Var{Name: "BUILDDIR", Value: opts.BuildDir}
 		}
 		if err := targets.Apply(curFiat); err != nil {
 			if opts.Verbose {
@@ -79,13 +82,17 @@ func fileHash(t *fiat.Target, f *fiat.File, dir string) string {
 	if err != nil {
 		return ""
 	}
+	sort.Strings(paths)
 	h := sha256.New()
 	for _, p := range paths {
 		data, err := os.ReadFile(p)
 		if err != nil {
 			continue
 		}
+		h.Write([]byte(p))
+		h.Write([]byte{0})
 		h.Write(data)
+		h.Write([]byte{0})
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

@@ -68,6 +68,6 @@ func Inspect(imageRef string) error {
 	fmt.Fprintf(w, "  Labels:\t%v\n", cfg.Config.Labels)
 
 	w.Flush()
-	fx.Fprint(os.Stdout, buf.String())
+	fx.Fprint(os.Stdout, "{}", buf.String())
 	return nil
 }

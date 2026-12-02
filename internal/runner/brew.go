@@ -53,6 +53,7 @@ func handleBrew(bt *buildTask) {
 	if className == "" {
 		className = projName
 	}
+	className = sanitiseRubyClass(className)
 
 	var formulaBuf strings.Builder
 	formulaBuf.WriteString(fmt.Sprintf(`class %s < Formula
@@ -108,13 +109,19 @@ end
 		askPassPath := askPass.Name()
 		askPass.Close()
 		defer os.Remove(askPassPath)
-		if err := os.WriteFile(askPassPath, []byte("#!/bin/sh\necho \"${GIT_TOKEN}\"\n"), 0755); err != nil {
+		if err := os.WriteFile(askPassPath, []byte("#!/bin/sh\necho \"${GIT_TOKEN}\"\n"), 0700); err != nil {
 			errCh <- fmt.Errorf("%s: writing askpass script: %w", f.Path(), err)
+			return
+		}
+		if err := os.Chmod(askPassPath, 0700); err != nil {
+			errCh <- fmt.Errorf("%s: chmod askpass script: %w", f.Path(), err)
 			return
 		}
 
 		brewTap := fiat.Expand(t.Brew.Tap, comboVars, 0)
 		tapDir := filepath.Join(filepath.Dir(f.Path()), ".creo", t.Name+"-tap")
+		_ = os.RemoveAll(tapDir)
+		defer os.RemoveAll(tapDir)
 		cloneURL := fmt.Sprintf("https://github.com/%s.git", brewTap)
 
 		gitEnv := append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS="+askPassPath, "GIT_TOKEN="+token)
@@ -154,6 +161,22 @@ end
 		}
 		fx.Println(`  {success}Pushed {} to {}{@}`, projName, brewTap)
 	}
+}
+
+func sanitiseRubyClass(name string) string {
+	parts := strings.FieldsFunc(name, func(r rune) bool {
+		return !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9'))
+	})
+	for i, p := range parts {
+		if len(p) > 0 {
+			parts[i] = strings.ToUpper(p[:1]) + p[1:]
+		}
+	}
+	res := strings.Join(parts, "")
+	if res == "" || (res[0] >= '0' && res[0] <= '9') {
+		return "Formula" + res
+	}
+	return res
 }
 
 func computeSHA256(path string) (string, error) {

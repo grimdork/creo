@@ -26,28 +26,26 @@ func RunTarget(f *fiat.File, name string, opts RunOpts) error {
 func runTargetWithDeps(f *fiat.File, name string, opts RunOpts, visited, done util.Set[string], outputs *Outputs) error {
 	if name == "all" {
 		var allErrs []error
-		report := func(err error) {
-			if opts.KeepGoing {
-				allErrs = append(allErrs, err)
-			}
-		}
 		allVisited := util.NewSet[string]()
 		if bt := fiat.FindTarget(f, "build"); bt != nil {
 			if err := runTargetWithDeps(f, "build", opts, allVisited, done, outputs); err != nil {
-				report(err)
+				if !opts.KeepGoing {
+					return err
+				}
+				allErrs = append(allErrs, err)
 			}
 		}
 		for _, t := range f.Targets {
 			if t.Name != "build" {
 				if err := runTargetWithDeps(f, t.Name, opts, allVisited, done, outputs); err != nil {
-					report(err)
+					if !opts.KeepGoing {
+						return err
+					}
+					allErrs = append(allErrs, err)
 				}
 			}
 		}
 		if len(allErrs) > 0 {
-			if !opts.KeepGoing {
-				return allErrs[0]
-			}
 			return fmt.Errorf("some targets failed")
 		}
 		return nil
@@ -128,14 +126,26 @@ func runTargetWithDeps(f *fiat.File, name string, opts RunOpts, visited, done ut
 
 	if opts.Clean {
 		if !opts.DryRun {
-			if !t.IsVirtual {
-				bd := targets.BuildDir(f)
-				if err := os.RemoveAll(bd); err != nil {
-					if opts.Verbose {
-						fx.Fprint(os.Stderr, "  {red}{}: build dir {:q}: {}{@}\n", name, bd, err)
+			if !t.IsVirtual && t.Bin != "" {
+				for _, arch := range archOrEmpty(t.Arch) {
+					for _, osval := range osOrEmpty(t.OS) {
+						cv := baseComboVars(f, t, ensureArch(arch), ensureOS(osval), outputs)
+						bp := fiat.Expand(t.Bin, cv, 0)
+						if bp == "" || bp == "." || bp == "/" {
+							continue
+						}
+						if err := os.RemoveAll(bp); err != nil {
+							if opts.Verbose {
+								fx.Fprint(os.Stderr, "  {red}{}: clean {:q}: {}{@}\n", name, bp, err)
+							}
+						} else if opts.Verbose {
+							fx.Println(`  {success}Removed {}{@}`, bp)
+						}
 					}
-				} else if opts.Verbose {
-					fx.Println(`  {success}Removed build directory {}{@}`, bd)
+				}
+				bd := targets.BuildDir(f)
+				if bd != "" && bd != "." && bd != "/" {
+					_ = os.Remove(bd)
 				}
 			}
 			for _, pattern := range t.Tmp {
@@ -174,8 +184,10 @@ func runTargetWithDeps(f *fiat.File, name string, opts RunOpts, visited, done ut
 	oses := osOrEmpty(t.OS)
 	multi := len(archs) > 1 || len(oses) > 1
 
-	if !t.IsVirtual && !multi && !opts.Rebuild && t.Bin != "" && (t.Sources != "" || t.OCI != nil) {
+	if !t.IsVirtual && !multi && t.Bin != "" {
 		existsBinPath = fiat.ExpandWithTarget(t.Bin, f.Vars, t)
+	}
+	if !t.IsVirtual && !multi && !opts.Rebuild && t.Bin != "" && (t.Sources != "" || t.OCI != nil) {
 		if _, err := os.Stat(existsBinPath); err == nil {
 			needsRun = false
 			if len(sources) == 0 && t.Sources != "" {
@@ -379,7 +391,7 @@ func runTargetWithDeps(f *fiat.File, name string, opts RunOpts, visited, done ut
 		}
 	} else if t.Sources != "" {
 		if t.Bin != "" {
-			outputs.Store(name, runtime.GOARCH, runtime.GOOS, existsBinPath)
+			outputs.Store(name, ensureArch(archs[0]), ensureOS(oses[0]), existsBinPath)
 		}
 		fx.Println(`{warning}Target "{}": up to date (cached){@}`, name)
 		if opts.Results != nil {
