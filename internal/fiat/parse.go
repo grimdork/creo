@@ -24,20 +24,22 @@ type segment struct {
 	targetIdx int
 }
 
-func parseVarLine(line string, f *File, t *Target) error {
-	rest := line[1:]
-	eager := false
-	sep := "="
-	if idx := strings.Index(rest, ":="); idx >= 0 {
-		eager = true
-		sep = ":="
+func splitAssign(s string) (key, val string, eager, ok bool) {
+	eqIdx := strings.IndexByte(s, '=')
+	if eqIdx < 0 {
+		return "", "", false, false
 	}
-	parts := strings.SplitN(rest, sep, 2)
-	if len(parts) < 2 {
+	if eqIdx > 0 && s[eqIdx-1] == ':' {
+		return strings.TrimSpace(s[:eqIdx-1]), strings.TrimSpace(s[eqIdx+1:]), true, true
+	}
+	return strings.TrimSpace(s[:eqIdx]), strings.TrimSpace(s[eqIdx+1:]), false, true
+}
+
+func parseVarLine(line string, f *File, t *Target) error {
+	name, value, eager, ok := splitAssign(line[1:])
+	if !ok || name == "" {
 		return fmt.Errorf("malformed variable assignment: %s", line)
 	}
-	name := strings.TrimSpace(parts[0])
-	value := strings.TrimSpace(parts[1])
 	v := &Var{Name: name, Value: value, Eager: eager}
 	if t != nil {
 		t.Vars = append(t.Vars, v)
@@ -48,21 +50,10 @@ func parseVarLine(line string, f *File, t *Target) error {
 }
 
 func parseProperty(line string, t *Target) string {
-	eager := false
-	sep := "="
-	if idx := strings.Index(line, ":="); idx >= 0 {
-		eager = true
-		sep = ":="
-	}
-	parts := strings.SplitN(line, sep, 2)
-	if len(parts) < 2 {
+	key, value, eager, ok := splitAssign(line)
+	if !ok || key == "" {
 		return ""
 	}
-	key := strings.TrimSpace(parts[0])
-	if key == "" {
-		return ""
-	}
-	value := strings.TrimSpace(parts[1])
 	switch key {
 	case "cmd":
 		t.Cmds = append(t.Cmds, value)
@@ -71,7 +62,7 @@ func parseProperty(line string, t *Target) string {
 	case "sources":
 		t.Sources = value
 	case "tmp":
-		t.Tmp = strings.Fields(value)
+		t.Tmp = append(t.Tmp, strings.Fields(value)...)
 	case "require":
 		t.Requires = append(t.Requires, strings.Fields(value)...)
 	case "arch":
@@ -102,7 +93,8 @@ func Parse(path string) (*File, error) {
 	var curSeg *segment
 	var curTarget *Target
 	var lastKey string
-	rawLines := strings.Split(string(data), "\n")
+	content := strings.TrimSuffix(string(data), "\n")
+	rawLines := strings.Split(content, "\n")
 
 	flushSeg := func() {
 		if curSeg != nil {
@@ -113,22 +105,26 @@ func Parse(path string) (*File, error) {
 
 	// State-machine: classify each line and dispatch.
 	for _, raw := range rawLines {
+		trimmedLeft := strings.TrimLeft(raw, " \t")
+		isHash := strings.HasPrefix(trimmedLeft, "#")
+
 		// Strip inline comments.
 		stripped := raw
-		for i := 0; i < len(stripped); i++ {
-			if stripped[i] == '#' && i > 0 && (stripped[i-1] == ' ' || stripped[i-1] == '\t') {
-				stripped = stripped[:i]
-				break
+		if !isHash {
+			for i := 0; i < len(stripped); i++ {
+				if stripped[i] == '#' && i > 0 && (stripped[i-1] == ' ' || stripped[i-1] == '\t') {
+					stripped = stripped[:i]
+					break
+				}
 			}
 		}
 		line := strings.TrimSpace(stripped)
 
-		isBlank := line == ""
-		isHash := len(raw) > 0 && raw[0] == '#'
-		isVar := strings.HasPrefix(line, "$") && strings.Contains(line, "=")
-		hasEquals := strings.Contains(line, "=")
+		isBlank := !isHash && line == ""
+		isVar := !isHash && strings.HasPrefix(line, "$") && strings.Contains(line, "=")
+		hasEquals := !isHash && strings.Contains(line, "=")
 		colonIdx := strings.IndexByte(line, ':')
-		isTarget := colonIdx > 0 && !strings.Contains(line[:colonIdx], "=")
+		isTarget := !isHash && colonIdx > 0 && !strings.Contains(line[:colonIdx], "=") && !(colonIdx+1 < len(line) && line[colonIdx+1] == '=')
 
 		// Comment lines: file-level comments.
 		if isHash && curTarget == nil {
@@ -145,11 +141,14 @@ func Parse(path string) (*File, error) {
 			if curSeg != nil && curSeg.kind == segTarget {
 				curSeg.raw = append(curSeg.raw, raw)
 			}
+			lastKey = ""
 			continue
 		}
 
-		// Blank lines: coalesce consecutive blanks into one segment.
+		// Blank lines: end any active target block and coalesce consecutive blanks.
 		if isBlank {
+			curTarget = nil
+			lastKey = ""
 			if curSeg == nil || curSeg.kind != segBlank {
 				flushSeg()
 				curSeg = &segment{kind: segBlank}
@@ -167,12 +166,8 @@ func Parse(path string) (*File, error) {
 			if err := parseVarLine(line, f, nil); err != nil {
 				return nil, err
 			}
-			rest := line[1:]
-			sep := "="
-			if idx := strings.Index(rest, ":="); idx >= 0 {
-				sep = ":="
-			}
-			curSeg.varName = strings.TrimSpace(strings.SplitN(rest, sep, 2)[0])
+			name, _, _, _ := splitAssign(line[1:])
+			curSeg.varName = name
 			continue
 		}
 
@@ -195,8 +190,8 @@ func Parse(path string) (*File, error) {
 							curTarget.Language = langToken
 						}
 						for _, token := range tokens[1:] {
-							if kv := strings.SplitN(token, "=", 2); len(kv) == 2 {
-								curTarget.Vars = append(curTarget.Vars, &Var{Name: kv[0], Value: kv[1]})
+							if k, v, eager, ok := splitAssign(token); ok && k != "" {
+								curTarget.Vars = append(curTarget.Vars, &Var{Name: k, Value: v, Eager: eager})
 							}
 						}
 					}
@@ -251,9 +246,9 @@ func Parse(path string) (*File, error) {
 				case "install":
 					curTarget.Install = append(curTarget.Install, line)
 				default:
-					for _, v := range curTarget.Vars {
-						if v.Name == lastKey {
-							v.Value += " " + line
+					for i := len(curTarget.Vars) - 1; i >= 0; i-- {
+						if curTarget.Vars[i].Name == lastKey {
+							curTarget.Vars[i].Value += " " + line
 							break
 						}
 					}

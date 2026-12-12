@@ -3,7 +3,10 @@ package picker
 import (
 	"fmt"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
@@ -33,25 +36,35 @@ func (p *picker) filter() {
 	}
 }
 
+func fitWidth(s string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) > width {
+		return string(runes[:width])
+	}
+	return s + strings.Repeat(" ", width-len(runes))
+}
+
 func (p *picker) render() {
 	var out strings.Builder
 
 	maxW := 0
 	for _, idx := range p.filtered {
-		if len(p.items[idx]) > maxW {
-			maxW = len(p.items[idx])
+		if n := utf8.RuneCountInString(p.items[idx]); n > maxW {
+			maxW = n
 		}
 	}
 
 	boxW := maxW + 6
-	innerW := boxW - 2
 	if boxW > p.width-4 {
 		boxW = p.width - 4
 	}
 	if boxW < 20 {
 		boxW = 20
-		innerW = boxW - 2
 	}
+	innerW := boxW - 2
 
 	visibleItems := p.height - 4
 	if visibleItems < 1 {
@@ -78,6 +91,7 @@ func (p *picker) render() {
 	}
 
 	lead := strings.Repeat(" ", leftCol)
+	out.WriteString("\x1b[2J")
 	out.WriteString(fmt.Sprintf("\x1b[%d;1H", topRow+1))
 
 	writeLine := func(content string) {
@@ -98,26 +112,27 @@ func (p *picker) render() {
 		if i == p.cursor {
 			sel = "> "
 		}
-		content := " " + sel + p.items[idx]
-		pad := innerW - len(content)
-		if pad > 0 {
-			content += strings.Repeat(" ", pad)
-		}
+		content := fitWidth(" "+sel+p.items[idx], innerW)
 		writeLine("│" + content + "│")
 	}
 
 	drawBorder("├", "─", "┤")
 
-	filterContent := " Filter: " + p.prefix
-	pad := innerW - len(filterContent)
-	if pad > 0 {
-		filterContent += strings.Repeat(" ", pad)
-	}
+	filterContent := fitWidth(" Filter: "+p.prefix, innerW)
 	writeLine("│" + filterContent + "│")
 
 	drawBorder("└", "─", "┘")
 
 	fmt.Fprint(os.Stdout, out.String())
+}
+
+func readWithTimeout(fd int, buf []byte, timeoutMs int) (int, error) {
+	fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+	n, err := unix.Poll(fds, timeoutMs)
+	if err != nil || n <= 0 {
+		return 0, err
+	}
+	return unix.Read(fd, buf)
 }
 
 func (p *picker) run() string {
@@ -143,21 +158,11 @@ func (p *picker) run() string {
 
 		case '\x1b':
 			fd := int(in.Fd())
-			oldFlags, fErr := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)
-			if fErr == nil {
-				unix.FcntlInt(uintptr(fd), unix.F_SETFL, oldFlags|unix.O_NONBLOCK)
-				n, _ = in.Read(buf[:1])
-				unix.FcntlInt(uintptr(fd), unix.F_SETFL, oldFlags)
-				if n == 0 {
-					return ""
-				}
-			} else {
-				_, _ = in.Read(buf[:1])
-			}
-			if buf[0] != '[' {
+			n, _ = readWithTimeout(fd, buf[:1], 50)
+			if n == 0 || buf[0] != '[' {
 				return ""
 			}
-			n, _ = in.Read(buf[:1])
+			n, _ = readWithTimeout(fd, buf[:1], 50)
 			if n == 0 {
 				return ""
 			}
@@ -174,12 +179,12 @@ func (p *picker) run() string {
 			p.render()
 
 		case '\x03':
-			fmt.Fprint(os.Stdout, "\x1b[?1049l")
 			return ""
 
 		case '\b', '\x7f':
 			if len(p.prefix) > 0 {
-				p.prefix = p.prefix[:len(p.prefix)-1]
+				_, size := utf8.DecodeLastRuneInString(p.prefix)
+				p.prefix = p.prefix[:len(p.prefix)-size]
 				p.filter()
 				p.render()
 			}
@@ -206,10 +211,29 @@ func Run(items []string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer term.Restore(fd, oldState)
+	restore := func() {
+		fmt.Fprint(os.Stdout, "\x1b[?1049l")
+		_ = term.Restore(fd, oldState)
+	}
+	defer restore()
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	doneCh := make(chan struct{})
+	defer func() {
+		signal.Stop(sigCh)
+		close(doneCh)
+	}()
+	go func() {
+		select {
+		case <-sigCh:
+			restore()
+			os.Exit(130)
+		case <-doneCh:
+		}
+	}()
 
 	fmt.Fprint(os.Stdout, "\x1b[?1049h")
-	defer fmt.Fprint(os.Stdout, "\x1b[?1049l")
 
 	w, h, err := term.GetSize(fd)
 	if err != nil {

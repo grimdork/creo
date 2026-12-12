@@ -37,7 +37,9 @@ func Expand(s string, vars map[string]*Var, depth int) string {
 				if v, ok := vars[name]; ok {
 					out.WriteString(Expand(v.Value, vars, depth+1))
 				} else {
-					out.WriteString(s[i : j+1])
+					out.WriteString("$(")
+					out.WriteString(Expand(name, vars, depth+1))
+					out.WriteByte(')')
 				}
 				i = j
 				continue
@@ -80,10 +82,18 @@ func ExpandWithTarget(s string, global map[string]*Var, t *Target) string {
 	vars["os"] = &Var{Name: "os", Value: osval}
 	vars["THIS"] = &Var{Name: "THIS", Value: t.Name}
 	if t.Bin != "" {
-		vars["bin"] = &Var{Name: "bin", Value: Expand(t.Bin, vars, 0)}
+		if strings.Contains(t.Bin, "$bin") || strings.Contains(t.Bin, "$(bin)") {
+			vars["bin"] = &Var{Name: "bin", Value: Expand(t.Bin, vars, 0)}
+		} else {
+			vars["bin"] = &Var{Name: "bin", Value: t.Bin}
+		}
 	}
 	if t.Sources != "" {
-		vars["sources"] = &Var{Name: "sources", Value: Expand(t.Sources, vars, 0)}
+		if strings.Contains(t.Sources, "$sources") || strings.Contains(t.Sources, "$(sources)") {
+			vars["sources"] = &Var{Name: "sources", Value: Expand(t.Sources, vars, 0)}
+		} else {
+			vars["sources"] = &Var{Name: "sources", Value: t.Sources}
+		}
 	}
 	return Expand(s, vars, 0)
 }

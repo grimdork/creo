@@ -17,7 +17,10 @@ func TestGenerateCompletion(t *testing.T) {
 	opt.SetFlag(arg.GroupDefault, "i", "init", "Initialise")
 	opt.SetFlag(arg.GroupDefault, "l", "list", "List targets")
 
-	result := cli.GenerateCompletion(opt)
+	result, err := cli.GenerateCompletion(opt)
+	if err != nil {
+		t.Fatalf("GenerateCompletion failed: %v", err)
+	}
 
 	if !strings.Contains(result, "_creo()") {
 		t.Fatal("expected _creo() function in completion output")

@@ -64,7 +64,11 @@ func main() {
 		}
 		fx.Println("{success}Cache cleaned{@}")
 	case opt.GetBool("completion"):
-		fx.Fprint(os.Stdout, "{}", cli.GenerateCompletion(opt))
+		script, err := cli.GenerateCompletion(opt)
+		if err != nil {
+			fail(err)
+		}
+		fx.Fprint(os.Stdout, "{}", script)
 	case opt.GetBool("login"):
 		if err := cli.RunLogin(); err != nil {
 			fail(err)

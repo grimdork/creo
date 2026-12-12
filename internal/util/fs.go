@@ -17,19 +17,15 @@ func GlobFiles(pattern, dir string) ([]string, error) {
 		return matches, nil
 	}
 
-	idx := strings.Index(pattern, "**")
-	prefix := pattern[:idx]
-	suffix := pattern[idx+2:]
-
-	var walkRoot string
-	if prefix != "" {
-		prefix = strings.TrimSuffix(prefix, "/")
-		walkRoot = filepath.Join(dir, prefix)
-	} else {
-		walkRoot = dir
+	normPattern := strings.TrimPrefix(filepath.ToSlash(pattern), "./")
+	walkRoot := dir
+	if idx := strings.Index(normPattern, "**"); idx > 0 {
+		prefix := strings.TrimSuffix(normPattern[:idx], "/")
+		if prefix != "" && !strings.ContainsAny(prefix, "*?[") {
+			walkRoot = filepath.Join(dir, filepath.FromSlash(prefix))
+			normPattern = strings.TrimPrefix(normPattern[idx:], "/")
+		}
 	}
-
-	suffix = strings.TrimPrefix(suffix, "/")
 
 	var files []string
 	err := filepath.WalkDir(walkRoot, func(path string, d os.DirEntry, err error) error {
@@ -39,24 +35,11 @@ func GlobFiles(pattern, dir string) ([]string, error) {
 		if d.IsDir() {
 			return nil
 		}
-		var matched bool
-		if suffix == "" {
-			matched = true
-		} else if strings.Contains(suffix, "**") {
-			rel, _ := filepath.Rel(walkRoot, path)
-			matched = matchGlob(suffix, rel)
-		} else if strings.ContainsAny(suffix, "*?[") {
-			if strings.Contains(suffix, "/") {
-				rel, _ := filepath.Rel(walkRoot, path)
-				matched, _ = filepath.Match(suffix, rel)
-			} else {
-				matched, _ = filepath.Match(suffix, filepath.Base(path))
-			}
-		} else {
-			rel, _ := filepath.Rel(walkRoot, path)
-			matched = rel == suffix || strings.HasSuffix(rel, "/"+suffix)
+		rel, err := filepath.Rel(walkRoot, path)
+		if err != nil {
+			return nil
 		}
-		if matched {
+		if matchGlob(normPattern, filepath.ToSlash(rel)) {
 			files = append(files, path)
 		}
 		return nil
@@ -75,7 +58,9 @@ func matchGlob(pattern, name string) bool {
 	match = func(pi, ni int) bool {
 		for pi < len(parts) && ni < len(nameParts) {
 			if parts[pi] == "**" {
-				pi++
+				for pi < len(parts) && parts[pi] == "**" {
+					pi++
+				}
 				if pi >= len(parts) {
 					return true
 				}
@@ -93,6 +78,9 @@ func matchGlob(pattern, name string) bool {
 			}
 			pi++
 			ni++
+		}
+		for pi < len(parts) && parts[pi] == "**" {
+			pi++
 		}
 		return pi == len(parts) && ni == len(nameParts)
 	}
@@ -128,9 +116,14 @@ func CopyFile(src, dest string) (err error) {
 		return err
 	}
 
-	tmpPath := dest + ".tmp"
-	df, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, si.Mode())
+	df, err := os.CreateTemp(filepath.Dir(dest), filepath.Base(dest)+".*.tmp")
 	if err != nil {
+		return err
+	}
+	tmpPath := df.Name()
+	if err := df.Chmod(si.Mode()); err != nil {
+		df.Close()
+		os.Remove(tmpPath)
 		return err
 	}
 

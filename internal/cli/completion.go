@@ -20,7 +20,7 @@ const targetsHelper = `__creo_targets() {
 	fi
 	if [ -n "$fiat_file" ]; then
 		local targets
-		targets=$(grep -E '^[a-zA-Z0-9._-]+:' "$fiat_file" | sed 's/:.*//' 2>/dev/null)
+		targets=$(grep -E '^[a-zA-Z0-9._-]+:([^=]|$)' "$fiat_file" 2>/dev/null | sed 's/:.*//' 2>/dev/null)
 		COMPREPLY+=( $(compgen -W "$targets" -- "$cur") )
 	fi
 }`
@@ -35,8 +35,8 @@ const completionFunc = `_creo() {
 	_get_comp_words_by_ref cur prev
 
 	if [ ${COMP_CWORD} -eq 1 ]; then
-		if [[ ${cur} == -* ]]; then
-			COMPREPLY=( $(compgen -W "${options}" -- $cur) )
+		if [[ "${cur}" == -* ]]; then
+			COMPREPLY=( $(compgen -W "${options}" -- "$cur") )
 			return 0
 		fi
 
@@ -44,19 +44,19 @@ const completionFunc = `_creo() {
 		return 0
 	fi
 
-	if [[ ${cur} == -* ]]; then
-		case ${prev} in
+	if [[ "${cur}" == -* ]]; then
+		case "${prev}" in
 		*)
-			if [[ $(hasword ${prev} ${options}) == "1" ]]; then
-				COMPREPLY=( $(compgen -W "${options}" -- $cur) )
+			if [[ $(hasword "${prev}" ${options}) == "1" ]]; then
+				COMPREPLY=( $(compgen -W "${options}" -- "$cur") )
 				return 0
 			fi
 			;;
 		esac
 	fi
 
-	if [[ $(hasword ${prev} ${options}) == "1" ]]; then
-		case ${prev} in
+	if [[ $(hasword "${prev}" ${options}) == "1" ]]; then
+		case "${prev}" in
 		-i|--init)
 			__creo_langs
 			;;
@@ -78,20 +78,20 @@ const completionFunc = `_creo() {
 }`
 
 // GenerateCompletion returns a shell completion script for the given argument parser options.
-func GenerateCompletion(opt *arg.Options) string {
+func GenerateCompletion(opt *arg.Options) (string, error) {
 	base, err := opt.Completions()
 	if err != nil {
-		return ""
+		return "", err
 	}
 
 	funcStart := strings.Index(base, "\n_creo() {")
 	if funcStart < 0 {
-		return base
+		return base, nil
 	}
 
 	completeLine := strings.Index(base, "\ncomplete -F _creo")
 	if completeLine < 0 {
-		return base
+		return base, nil
 	}
 
 	var sb strings.Builder
@@ -104,5 +104,5 @@ func GenerateCompletion(opt *arg.Options) string {
 	sb.WriteString(completionFunc)
 	sb.WriteString("\n")
 	sb.WriteString(base[completeLine:])
-	return sb.String()
+	return sb.String(), nil
 }

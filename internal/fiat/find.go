@@ -8,21 +8,33 @@ import (
 	"github.com/grimdork/creo/internal/picker"
 )
 
+func isRegularFile(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && !fi.IsDir()
+}
+
 // FindFiat locates a fiat file by explicit path, or by searching the current directory for "fiat" or "*.fiat" files.
 func FindFiat(explicitPath string) (string, bool) {
 	if explicitPath != "" {
-		if _, err := os.Stat(explicitPath); err == nil {
+		if isRegularFile(explicitPath) {
 			return explicitPath, true
 		}
 		return "", false
 	}
-	if _, err := os.Stat("fiat"); err == nil {
+	if isRegularFile("fiat") {
 		return "fiat", true
 	}
 
-	matches, err := filepath.Glob("*.fiat")
+	rawMatches, err := filepath.Glob("*.fiat")
 	if err != nil {
 		return "", false
+	}
+
+	var matches []string
+	for _, m := range rawMatches {
+		if isRegularFile(m) {
+			matches = append(matches, m)
+		}
 	}
 
 	if len(matches) == 0 {

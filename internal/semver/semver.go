@@ -2,10 +2,13 @@ package semver
 
 import (
 	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
 )
+
+var gitDescribeHashRe = regexp.MustCompile(`-(\d+)-g([0-9a-fA-F]+)$`)
 
 // String returns a version from git describe. Appends -dirty if the
 // working tree has uncommitted changes. Returns "dev" if not in a git
@@ -17,9 +20,7 @@ func String() string {
 	}
 	ver := strings.TrimSpace(string(out))
 
-	if idx := strings.LastIndex(ver, "-g"); idx >= 0 {
-		ver = ver[:idx+1] + ver[idx+2:]
-	}
+	ver = gitDescribeHashRe.ReplaceAllString(ver, "-$1-$2")
 
 	if exec.Command("git", "diff-index", "--quiet", "HEAD").Run() != nil {
 		ver += "-dirty"

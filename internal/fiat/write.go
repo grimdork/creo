@@ -104,56 +104,47 @@ func serialiseTarget(b *strings.Builder, t *Target) {
 			b.WriteString(t.LangAlias)
 		}
 	}
-	for _, v := range t.Vars {
-		b.WriteByte(' ')
-		b.WriteString(v.Name)
-		sep := "="
-		if v.Eager {
-			sep = ":="
-		}
-		b.WriteString(sep)
-		b.WriteString(v.Value)
-	}
 	b.WriteByte('\n')
 
 	props := targetProps(t)
 	for _, p := range props {
-		writeProp(b, p.key, p.value)
+		writeProp(b, p.key, p.value, p.eager)
 	}
 }
 
 type prop struct {
 	key   string
 	value string
+	eager bool
 }
 
 func targetProps(t *Target) []prop {
 	var props []prop
-	add := func(k, v string) {
+	add := func(k, v string, eager bool) {
 		if v != "" {
-			props = append(props, prop{k, v})
+			props = append(props, prop{k, v, eager})
 		}
 	}
-	add("desc", t.Desc)
+	add("desc", t.Desc, false)
 	for _, cmd := range t.Cmds {
-		add("cmd", cmd)
+		add("cmd", cmd, false)
 	}
-	add("bin", t.Bin)
-	add("sources", t.Sources)
+	add("bin", t.Bin, false)
+	add("sources", t.Sources, false)
 	for _, tmp := range t.Tmp {
-		add("tmp", tmp)
+		add("tmp", tmp, false)
 	}
 	for _, req := range t.Requires {
-		add("require", req)
+		add("require", req, false)
 	}
 	for _, a := range t.Arch {
-		add("arch", a)
+		add("arch", a, false)
 	}
 	for _, o := range t.OS {
-		add("os", o)
+		add("os", o, false)
 	}
 	for _, inst := range t.Install {
-		add("install", inst)
+		add("install", inst, false)
 	}
 	for _, v := range t.Vars {
 		// Skip known fields that are already handled
@@ -161,16 +152,20 @@ func targetProps(t *Target) []prop {
 		case "arch", "os", "desc", "cmd", "bin", "sources", "tmp", "require", "install":
 			continue
 		}
-		add(v.Name, v.Value)
+		add(v.Name, v.Value, v.Eager)
 	}
 	return props
 }
 
-func writeProp(b *strings.Builder, key, value string) {
+func writeProp(b *strings.Builder, key, value string, eager bool) {
+	sep := "="
+	if eager {
+		sep = ":="
+	}
 	lines := splitLines(value)
 	for _, line := range lines {
 		b.WriteString(key)
-		b.WriteByte('=')
+		b.WriteString(sep)
 		b.WriteString(line)
 		b.WriteByte('\n')
 	}
