@@ -9,7 +9,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
-	"path/filepath"
+	"path"
 	"time"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
@@ -17,14 +17,15 @@ import (
 )
 
 type spdxDocument struct {
-	SPDXVersion   string        `json:"spdxVersion"`
-	DataLicense   string        `json:"dataLicense"`
-	SPDXID        string        `json:"SPDXID"`
-	Name          string        `json:"name"`
-	CreationInfo  spdxCreation  `json:"creationInfo"`
-	Packages      []spdxPackage `json:"packages"`
-	Files         []spdxFile    `json:"files"`
-	Relationships []spdxRel     `json:"relationships"`
+	SPDXVersion       string        `json:"spdxVersion"`
+	DataLicense       string        `json:"dataLicense"`
+	SPDXID            string        `json:"SPDXID"`
+	Name              string        `json:"name"`
+	DocumentNamespace string        `json:"documentNamespace"`
+	CreationInfo      spdxCreation  `json:"creationInfo"`
+	Packages          []spdxPackage `json:"packages"`
+	Files             []spdxFile    `json:"files"`
+	Relationships     []spdxRel     `json:"relationships"`
 }
 
 type spdxCreation struct {
@@ -63,7 +64,10 @@ type spdxRel struct {
 	RelationshipType string `json:"relationshipType"`
 }
 
-func generateSBOM(binaryPath, name string) ([]byte, error) {
+func generateSBOM(binaryPath, appDir, name string) ([]byte, error) {
+	if appDir == "" {
+		appDir = DefAppDir
+	}
 	data, err := os.ReadFile(binaryPath)
 	if err != nil {
 		return nil, err
@@ -78,10 +82,11 @@ func generateSBOM(binaryPath, name string) ([]byte, error) {
 	}
 
 	doc := spdxDocument{
-		SPDXVersion: "SPDX-2.3",
-		DataLicense: "CC0-1.0",
-		SPDXID:      "SPDXRef-DOCUMENT",
-		Name:        name + "-" + version,
+		SPDXVersion:       "SPDX-2.3",
+		DataLicense:       "CC0-1.0",
+		SPDXID:            "SPDXRef-DOCUMENT",
+		Name:              name + "-" + version,
+		DocumentNamespace: "https://creo.local/spdx/" + name + "-" + version,
 		CreationInfo: spdxCreation{
 			Created:  "1970-01-01T00:00:00Z",
 			Creators: []string{"Tool: creo"},
@@ -92,7 +97,7 @@ func generateSBOM(binaryPath, name string) ([]byte, error) {
 				VersionInfo:      version,
 				SPDXID:           "SPDXRef-Package",
 				DownloadLocation: "NOASSERTION",
-				FilesAnalyzed:    true,
+				FilesAnalyzed:    false,
 				HasFiles:         []string{"SPDXRef-File-binary"},
 				LicenseConcluded: "NOASSERTION",
 				LicenseDeclared:  "NOASSERTION",
@@ -101,7 +106,7 @@ func generateSBOM(binaryPath, name string) ([]byte, error) {
 		},
 		Files: []spdxFile{
 			{
-				FileName:         filepath.Join(DefAppDir, name),
+				FileName:         path.Join(appDir, name),
 				SPDXID:           "SPDXRef-File-binary",
 				Checksums:        []spdxChecksum{{Algorithm: "SHA256", Value: hex.EncodeToString(h[:])}},
 				LicenseConcluded: "NOASSERTION",
@@ -129,12 +134,16 @@ func sbomLayer(data []byte) (v1.Layer, error) {
 	return layerFromBytes("sbom.spdx.json", data, 0644)
 }
 
-func layerFromBytes(path string, data []byte, mode int64) (v1.Layer, error) {
+func layerFromBytes(p string, data []byte, mode int64) (v1.Layer, error) {
+	cleaned, err := cleanTarPath(p)
+	if err != nil {
+		return nil, err
+	}
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
 
 	if err := tw.WriteHeader(&tar.Header{
-		Name:     path,
+		Name:     cleaned,
 		Size:     int64(len(data)),
 		Mode:     mode,
 		ModTime:  time.Time{},

@@ -7,8 +7,10 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/go-containerregistry/pkg/authn"
@@ -22,7 +24,23 @@ import (
 	"github.com/grimdork/climate/paths"
 )
 
-var httpClient = &http.Client{Timeout: 30 * time.Second}
+const maxDownloadBytes = 64 << 20 // 64 MiB
+
+var (
+	ociCacheMu sync.Mutex
+	httpClient = &http.Client{
+		Timeout: 30 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return fmt.Errorf("stopped after 10 redirects")
+			}
+			if len(via) > 0 && via[0].URL.Scheme == "https" && req.URL.Scheme != "https" {
+				return fmt.Errorf("refusing redirect from https to %s", req.URL.Scheme)
+			}
+			return nil
+		},
+	}
+)
 
 const caCertPath = "etc/ssl/certs/ca-certificates.crt"
 
@@ -75,8 +93,13 @@ func Build(cfg Config) (v1.Image, error) {
 		return nil, fmt.Errorf("binary %q: %w", cfg.Binary, err)
 	}
 
+	appDir := cfg.AppDir
+	if appDir == "" {
+		appDir = DefAppDir
+	}
+
 	if fi.IsDir() {
-		layer, err := directoryLayer(cfg.Binary, cfg.AppDir)
+		layer, err := directoryLayer(cfg.Binary, appDir)
 		if err != nil {
 			return nil, err
 		}
@@ -85,7 +108,7 @@ func Build(cfg Config) (v1.Image, error) {
 			return nil, err
 		}
 	} else {
-		layer, err := binaryLayer(cfg.Binary, cfg.AppDir, cfg.Name)
+		layer, err := binaryLayer(cfg.Binary, appDir, cfg.Name)
 		if err != nil {
 			return nil, err
 		}
@@ -95,7 +118,7 @@ func Build(cfg Config) (v1.Image, error) {
 		}
 
 		if cfg.SBOM {
-			sbomData, err := generateSBOM(cfg.Binary, cfg.Name)
+			sbomData, err := generateSBOM(cfg.Binary, appDir, cfg.Name)
 			if err != nil {
 				return nil, fmt.Errorf("SBOM: %w", err)
 			}
@@ -134,13 +157,14 @@ func Build(cfg Config) (v1.Image, error) {
 
 	entrypoint := cfg.Entrypoint
 	if len(entrypoint) == 0 {
-		entrypoint = []string{filepath.Join(cfg.AppDir, cfg.Name)}
+		entrypoint = []string{path.Join(appDir, cfg.Name)}
 	}
 
 	cf, err := img.ConfigFile()
 	if err != nil {
 		return nil, err
 	}
+	cf = cf.DeepCopy()
 	cf.Config.Entrypoint = entrypoint
 	if cfg.Arch != "" {
 		cf.Architecture = cfg.Arch
@@ -162,6 +186,11 @@ func Build(cfg Config) (v1.Image, error) {
 }
 
 func pullImage(cfg Config) (v1.Image, error) {
+	ref, err := name.ParseReference(cfg.BaseImage)
+	if err != nil {
+		return nil, fmt.Errorf(errInvalidRef, cfg.BaseImage, err)
+	}
+
 	cacheDir, err := cacheDirectory()
 	if err != nil {
 		return nil, err
@@ -169,11 +198,6 @@ func pullImage(cfg Config) (v1.Image, error) {
 
 	cacheKey := cacheKeyName(cfg.BaseImage, cfg.Arch, cfg.OS)
 	cachePath := filepath.Join(cacheDir, cacheKey+".tar")
-
-	ref, err := name.ParseReference(cfg.BaseImage)
-	if err != nil {
-		return nil, fmt.Errorf(errInvalidRef, cfg.BaseImage, err)
-	}
 
 	auth, err := authn.DefaultKeychain.Resolve(ref.Context())
 	if err != nil {
@@ -206,8 +230,9 @@ func pullImage(cfg Config) (v1.Image, error) {
 	return img, nil
 }
 
-// OCICachePath returns the path to the OCI image cache directory.
-func OCICachePath() (string, error) {
+var ociCacheDirFn = defaultOCICacheDir
+
+func defaultOCICacheDir() (string, error) {
 	p, err := paths.New("creo")
 	if err != nil {
 		return "", err
@@ -215,12 +240,16 @@ func OCICachePath() (string, error) {
 	return filepath.Join(p.UserBase, "oci"), nil
 }
 
+// OCICachePath returns the path to the OCI image cache directory.
+func OCICachePath() (string, error) {
+	return ociCacheDirFn()
+}
+
 func cacheDirectory() (string, error) {
-	p, err := paths.New("creo")
+	dir, err := ociCacheDirFn()
 	if err != nil {
 		return "", fmt.Errorf("paths: %w", err)
 	}
-	dir := filepath.Join(p.UserBase, "oci")
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return "", fmt.Errorf("creating cache dir %q: %w", dir, err)
 	}
@@ -233,15 +262,18 @@ func cacheKeyName(ref, arch, os string) string {
 	return fmt.Sprintf("%x", h[:16])
 }
 
-func loadFromCache(path string, ref name.Reference, auth authn.Authenticator, plat *v1.Platform) v1.Image {
-	if _, err := os.Stat(path); err != nil {
+func loadFromCache(cachePath string, ref name.Reference, auth authn.Authenticator, plat *v1.Platform) v1.Image {
+	ociCacheMu.Lock()
+	defer ociCacheMu.Unlock()
+
+	if _, err := os.Stat(cachePath); err != nil {
 		return nil
 	}
 
-	dp := digestPath(path)
+	dp := digestPath(cachePath)
 	data, err := os.ReadFile(dp)
 	if err != nil {
-		os.Remove(path)
+		os.Remove(cachePath)
 		return nil
 	}
 	storedDigest := strings.TrimSpace(string(data))
@@ -255,23 +287,33 @@ func loadFromCache(path string, ref name.Reference, auth authn.Authenticator, pl
 		return nil
 	}
 
-	if desc.Digest.String() != storedDigest {
-		os.Remove(path)
+	remoteDigest := desc.Digest.String()
+	if resolvedImg, err := desc.Image(); err == nil {
+		if d, err := resolvedImg.Digest(); err == nil {
+			remoteDigest = d.String()
+		}
+	}
+
+	if remoteDigest != storedDigest {
+		os.Remove(cachePath)
 		os.Remove(dp)
 		return nil
 	}
 
-	img, err := tarball.ImageFromPath(path, nil)
+	img, err := tarball.ImageFromPath(cachePath, nil)
 	if err != nil {
-		os.Remove(path)
+		os.Remove(cachePath)
 		os.Remove(dp)
 		return nil
 	}
 	return img
 }
 
-func saveToCache(img v1.Image, path string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+func saveToCache(img v1.Image, cachePath string) error {
+	ociCacheMu.Lock()
+	defer ociCacheMu.Unlock()
+
+	if err := os.MkdirAll(filepath.Dir(cachePath), 0755); err != nil {
 		return err
 	}
 
@@ -282,7 +324,7 @@ func saveToCache(img v1.Image, path string) error {
 	h := sha256.Sum256(raw)
 	digest := "sha256:" + hex.EncodeToString(h[:])
 
-	tmpFile, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	tmpFile, err := os.CreateTemp(filepath.Dir(cachePath), filepath.Base(cachePath)+".*.tmp")
 	if err != nil {
 		return err
 	}
@@ -298,12 +340,28 @@ func saveToCache(img v1.Image, path string) error {
 		os.Remove(tmpPath)
 		return err
 	}
-	if err := os.Rename(tmpPath, path); err != nil {
+	if err := os.Rename(tmpPath, cachePath); err != nil {
 		os.Remove(tmpPath)
 		return err
 	}
 
-	if err := os.WriteFile(digestPath(path), []byte(digest+"\n"), 0644); err != nil {
+	dp := digestPath(cachePath)
+	dTmp, err := os.CreateTemp(filepath.Dir(dp), filepath.Base(dp)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	dTmpPath := dTmp.Name()
+	if _, err := dTmp.WriteString(digest + "\n"); err != nil {
+		dTmp.Close()
+		os.Remove(dTmpPath)
+		return err
+	}
+	if err := dTmp.Close(); err != nil {
+		os.Remove(dTmpPath)
+		return err
+	}
+	if err := os.Rename(dTmpPath, dp); err != nil {
+		os.Remove(dTmpPath)
 		return err
 	}
 	return nil
@@ -321,9 +379,12 @@ func FetchCACert() ([]byte, error) {
 		return nil, fmt.Errorf("downloading %s: %s", caCertURL, resp.Status)
 	}
 
-	data, err := io.ReadAll(resp.Body)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxDownloadBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("reading response: %w", err)
+	}
+	if len(data) > maxDownloadBytes {
+		return nil, fmt.Errorf("downloading %s: response exceeds %d bytes", caCertURL, maxDownloadBytes)
 	}
 
 	return data, nil

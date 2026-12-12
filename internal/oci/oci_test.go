@@ -341,8 +341,10 @@ func TestLogin_WritesConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer r.Close()
 	oldStdin := os.Stdin
 	os.Stdin = r
+	defer func() { os.Stdin = oldStdin }()
 
 	w.Write([]byte("docker.io\n"))
 	w.Write([]byte("testuser\n"))
@@ -350,7 +352,6 @@ func TestLogin_WritesConfig(t *testing.T) {
 	w.Close()
 
 	err = Login()
-	os.Stdin = oldStdin
 	if err != nil {
 		t.Fatalf("Login returned error: %v", err)
 	}
@@ -434,8 +435,10 @@ func TestBuildWithBaseImage_InvalidRef(t *testing.T) {
 }
 
 func TestCacheDirectory_CreatesDir(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("XDG_CONFIG_HOME", "")
+	tmp := t.TempDir()
+	orig := ociCacheDirFn
+	ociCacheDirFn = func() (string, error) { return filepath.Join(tmp, "oci"), nil }
+	t.Cleanup(func() { ociCacheDirFn = orig })
 
 	dir, err := cacheDirectory()
 	if err != nil {
@@ -456,7 +459,7 @@ func TestGenerateSBOM(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	data, err := generateSBOM(binaryPath, "myapp")
+	data, err := generateSBOM(binaryPath, "/app", "myapp")
 	if err != nil {
 		t.Fatalf("generateSBOM: %v", err)
 	}
@@ -512,15 +515,19 @@ func TestLogin_EmptyUsername(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
 
-	r, w, _ := os.Pipe()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
 	oldStdin := os.Stdin
 	os.Stdin = r
+	defer func() { os.Stdin = oldStdin }()
 	w.Write([]byte("registry.example.com\n"))
 	w.Write([]byte("\n"))
 	w.Close()
 
-	err := Login()
-	os.Stdin = oldStdin
+	err = Login()
 	if err == nil {
 		t.Fatal("Login with empty username expected error, got nil")
 	}

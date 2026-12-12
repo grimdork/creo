@@ -156,12 +156,30 @@ func TestLoadTemplateMissingFiles(t *testing.T) {
 	}
 }
 
+func TestMain(m *testing.M) {
+	tmp, err := os.MkdirTemp("", "creo-templates-test-*")
+	if err != nil {
+		os.Exit(1)
+	}
+	userTemplateDir = func() (string, error) {
+		return filepath.Join(tmp, "templates"), nil
+	}
+	code := m.Run()
+	os.RemoveAll(tmp)
+	os.Exit(code)
+}
+
 func TestSaveTemplateRoundTrip(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+	tmp := t.TempDir()
+	orig := userTemplateDir
+	userTemplateDir = func() (string, error) { return filepath.Join(tmp, "templates"), nil }
+	t.Cleanup(func() { userTemplateDir = orig })
 
 	if err := SaveTemplate("go/basic", false, false); err != nil {
 		t.Fatalf("SaveTemplate(go/basic): %v", err)
+	}
+	if err := SaveTemplate("python/basic", false, false); err != nil {
+		t.Fatalf("SaveTemplate(python/basic): %v", err)
 	}
 
 	ud, err := userTemplateDir()

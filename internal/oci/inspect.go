@@ -45,11 +45,20 @@ func Inspect(imageRef string) error {
 		return fmt.Errorf("reading config: %w", err)
 	}
 
+	digestStr := desc.Digest.String()
+	if d, err := img.Digest(); err == nil {
+		digestStr = d.String()
+	}
+	mediaType := desc.MediaType
+	if mt, err := img.MediaType(); err == nil {
+		mediaType = mt
+	}
+
 	var buf strings.Builder
 	w := tabwriter.NewWriter(&buf, 0, 0, 3, ' ', 0)
 	fmt.Fprintf(w, "Repository:\t%s\n", imageRef)
-	fmt.Fprintf(w, "Digest:\t%s\n", desc.Digest.String())
-	fmt.Fprintf(w, "Media type:\t%s\n", desc.MediaType)
+	fmt.Fprintf(w, "Digest:\t%s\n", digestStr)
+	fmt.Fprintf(w, "Media type:\t%s\n", mediaType)
 	fmt.Fprintf(w, "OS/Arch:\t%s/%s\n", cfg.OS, cfg.Architecture)
 	fmt.Fprintf(w, "Created:\t%s\n", cfg.Created.Time)
 	fmt.Fprintf(w, "Layer count:\t%d\n", len(manifest.Layers))

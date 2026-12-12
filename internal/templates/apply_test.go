@@ -116,8 +116,8 @@ func TestApplyTemplateSkipsExisting(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	oldContent, err := os.ReadFile(filepath.Join(dir, "main.c"))
-	if err != nil {
+	customContent := []byte("// custom user content\n")
+	if err := os.WriteFile(filepath.Join(dir, "main.c"), customContent, 0644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -128,7 +128,7 @@ func TestApplyTemplateSkipsExisting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(data) != string(oldContent) {
+	if string(data) != string(customContent) {
 		t.Error("existing file should not be overwritten without force")
 	}
 }

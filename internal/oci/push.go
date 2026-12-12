@@ -2,6 +2,7 @@ package oci
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
@@ -16,10 +17,19 @@ type PushConfig struct {
 	Pass string
 }
 
+func hasTagOrDigest(repo string) bool {
+	if strings.ContainsRune(repo, '@') {
+		return true
+	}
+	lastSlash := strings.LastIndexByte(repo, '/')
+	lastColon := strings.LastIndexByte(repo, ':')
+	return lastColon > lastSlash
+}
+
 // Push uploads an OCI image to a remote registry.
 func Push(img v1.Image, cfg PushConfig) error {
 	refStr := cfg.Repo
-	if cfg.Tag != "" {
+	if cfg.Tag != "" && !hasTagOrDigest(cfg.Repo) {
 		refStr = cfg.Repo + ":" + cfg.Tag
 	}
 

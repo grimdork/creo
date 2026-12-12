@@ -24,7 +24,9 @@ type Template struct {
 	Dir         string
 }
 
-func userTemplateDir() (string, error) {
+var userTemplateDir = defaultUserTemplateDir
+
+func defaultUserTemplateDir() (string, error) {
 	p, err := paths.New("creo")
 	if err != nil {
 		return "", err
@@ -32,14 +34,49 @@ func userTemplateDir() (string, error) {
 	return filepath.Join(p.UserBase, "templates"), nil
 }
 
+func validTemplateSegment(s string) bool {
+	if s == "" || s == "." || s == ".." {
+		return false
+	}
+	return !strings.ContainsAny(s, `/\`)
+}
+
+func safeRelPath(rel string) (string, error) {
+	if rel == "" {
+		return "", fmt.Errorf("empty template file path")
+	}
+	if strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, `\`) || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("absolute path not allowed in template: %q", rel)
+	}
+	cleaned := path.Clean(strings.ReplaceAll(rel, `\`, "/"))
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return "", fmt.Errorf("path traversal not allowed in template: %q", rel)
+	}
+	return cleaned, nil
+}
+
+func containedPath(base, rel string) (string, error) {
+	cleaned, err := safeRelPath(rel)
+	if err != nil {
+		return "", err
+	}
+	absBase, err := filepath.Abs(base)
+	if err != nil {
+		return "", err
+	}
+	full := filepath.Join(absBase, filepath.FromSlash(cleaned))
+	if !strings.HasPrefix(full, absBase+string(filepath.Separator)) {
+		return "", fmt.Errorf("path escapes base directory: %q", rel)
+	}
+	return full, nil
+}
+
 func isEmbedded(dir string) bool {
-	return strings.HasPrefix(dir, "embedded/")
+	return dir == "embedded" || strings.HasPrefix(dir, "embedded/")
 }
 
 func ResolveTemplate(lang, name string) (*Template, error) {
-	lang = filepath.Clean(lang)
-	name = filepath.Clean(name)
-	if strings.Contains(lang, "..") || strings.Contains(name, "..") {
+	if !validTemplateSegment(lang) || !validTemplateSegment(name) {
 		return nil, fmt.Errorf("invalid template language or name")
 	}
 
@@ -103,7 +140,7 @@ func ListTemplates(lang string) ([]Template, error) {
 			if !e.IsDir() {
 				continue
 			}
-			t, err := loadEmbeddedTemplate(filepath.Join(prefix, e.Name()))
+			t, err := loadEmbeddedTemplate(path.Join(prefix, e.Name()))
 			if err != nil {
 				continue
 			}
@@ -113,6 +150,10 @@ func ListTemplates(lang string) ([]Template, error) {
 			seen.Add(seenKey(t))
 			list = append(list, *t)
 		}
+	}
+
+	if lang != "" && !validTemplateSegment(lang) {
+		return nil, fmt.Errorf("invalid template language %q", lang)
 	}
 
 	ud, err := userTemplateDir()
@@ -136,12 +177,12 @@ func ListTemplates(lang string) ([]Template, error) {
 		if rerr == nil {
 			for _, l := range langs {
 				if l.IsDir() {
-					addFromEmbed(filepath.Join("embedded", l.Name()))
+					addFromEmbed(path.Join("embedded", l.Name()))
 				}
 			}
 		}
 	} else {
-		addFromEmbed(filepath.Join("embedded", lang))
+		addFromEmbed(path.Join("embedded", lang))
 	}
 
 	return list, nil
@@ -153,16 +194,11 @@ func SaveTemplate(spec string, force, verbose bool) error {
 		return fmt.Errorf("expected lang/name format, got %q", spec)
 	}
 	lang, name := spec[:idx], spec[idx+1:]
-	if lang == "" || name == "" {
-		return fmt.Errorf("expected lang/name format, got %q", spec)
-	}
-	lang = filepath.Clean(lang)
-	name = filepath.Clean(name)
-	if strings.Contains(lang, "..") || strings.Contains(name, "..") {
+	if !validTemplateSegment(lang) || !validTemplateSegment(name) {
 		return fmt.Errorf("invalid template spec: %q", spec)
 	}
 
-	embedPrefix := filepath.Join("embedded", lang, name)
+	embedPrefix := path.Join("embedded", lang, name)
 	if _, err := fs.Stat(embeddedTemplates, embedPrefix); err != nil {
 		return fmt.Errorf("template %q not found", spec)
 	}
@@ -185,35 +221,26 @@ func SaveTemplate(spec string, force, verbose bool) error {
 	toCopy := []string{"template.ini"}
 	toCopy = append(toCopy, t.Files...)
 
-	entries, err := fs.ReadDir(embeddedTemplates, embedPrefix)
-	if err == nil {
-		for _, e := range entries {
-			if e.IsDir() {
+	_ = fs.WalkDir(embeddedTemplates, embedPrefix, func(p string, d fs.DirEntry, werr error) error {
+		if werr != nil || d.IsDir() {
+			return nil
+		}
+		rel := strings.TrimPrefix(p, embedPrefix+"/")
+		if rel == "template.ini" || !strings.HasSuffix(rel, ".tmpl") {
+			return nil
+		}
+		for _, f := range t.Files {
+			if !strings.HasSuffix(f, ".tmpl") {
 				continue
 			}
-			entryName := e.Name()
-			if entryName == "template.ini" {
-				continue
-			}
-			if !strings.HasSuffix(entryName, ".tmpl") {
-				continue
-			}
-			isPlatform := false
-			for _, f := range t.Files {
-				if !strings.HasSuffix(f, ".tmpl") {
-					continue
-				}
-				base := f[:len(f)-5]
-				if strings.HasPrefix(entryName, base+".") {
-					isPlatform = true
-					break
-				}
-			}
-			if isPlatform {
-				toCopy = append(toCopy, entryName)
+			base := f[:len(f)-5]
+			if strings.HasPrefix(rel, base+".") {
+				toCopy = append(toCopy, rel)
+				break
 			}
 		}
-	}
+		return nil
+	})
 
 	seen := util.NewSet[string]()
 	for _, file := range toCopy {
@@ -221,8 +248,15 @@ func SaveTemplate(spec string, force, verbose bool) error {
 			continue
 		}
 		seen.Add(file)
-		srcPath := filepath.Join(embedPrefix, file)
-		dstPath := filepath.Join(destDir, file)
+		cleanRel, err := safeRelPath(file)
+		if err != nil {
+			return err
+		}
+		srcPath := path.Join(embedPrefix, cleanRel)
+		dstPath, err := containedPath(destDir, cleanRel)
+		if err != nil {
+			return err
+		}
 
 		if _, err := os.Stat(dstPath); err == nil {
 			if !force {
@@ -236,6 +270,9 @@ func SaveTemplate(spec string, force, verbose bool) error {
 		data, err := fs.ReadFile(embeddedTemplates, srcPath)
 		if err != nil {
 			return fmt.Errorf("reading %s: %w", srcPath, err)
+		}
+		if err := os.MkdirAll(filepath.Dir(dstPath), 0755); err != nil {
+			return fmt.Errorf("creating directory for %s: %w", dstPath, err)
 		}
 		if err := os.WriteFile(dstPath, data, 0644); err != nil {
 			return fmt.Errorf("writing %s: %w", dstPath, err)
@@ -262,28 +299,37 @@ func ApplyTemplate(t *Template, destDir string, extraVars map[string]string, for
 	}
 
 	for _, file := range t.Files {
-		srcName := file
-		dstName := file
+		cleanFile, err := safeRelPath(file)
+		if err != nil {
+			return err
+		}
+		srcName := cleanFile
+		dstName := cleanFile
 		shouldExpand := false
-		if strings.HasSuffix(file, ".tmpl") {
-			dstName = strings.TrimSuffix(file, ".tmpl")
+		if strings.HasSuffix(cleanFile, ".tmpl") {
+			dstName = strings.TrimSuffix(cleanFile, ".tmpl")
 			shouldExpand = true
 			// Check for platform variant: file.darwin.tmpl, file.linux.tmpl
 			platformFile := dstName + "." + runtime.GOOS + ".tmpl"
-			platformPath := filepath.Join(t.Dir, platformFile)
 			var pErr error
 			if isEmbedded(t.Dir) {
-				_, pErr = fs.Stat(embeddedTemplates, platformPath)
+				_, pErr = fs.Stat(embeddedTemplates, path.Join(t.Dir, platformFile))
 			} else {
-				_, pErr = os.Stat(platformPath)
+				var platformPath string
+				platformPath, pErr = containedPath(t.Dir, platformFile)
+				if pErr == nil {
+					_, pErr = os.Stat(platformPath)
+				}
 			}
 			if pErr == nil {
 				srcName = platformFile
 			}
 		}
 
-		srcPath := filepath.Join(t.Dir, srcName)
-		dstPath := filepath.Join(destDir, dstName)
+		dstPath, err := containedPath(destDir, dstName)
+		if err != nil {
+			return err
+		}
 
 		if _, err := os.Stat(dstPath); err == nil && !force {
 			if verbose {
@@ -295,9 +341,13 @@ func ApplyTemplate(t *Template, destDir string, extraVars map[string]string, for
 		var data []byte
 		var rErr error
 		if isEmbedded(t.Dir) {
-			data, rErr = fs.ReadFile(embeddedTemplates, srcPath)
+			data, rErr = fs.ReadFile(embeddedTemplates, path.Join(t.Dir, srcName))
 		} else {
-			data, rErr = os.ReadFile(srcPath)
+			var srcPath string
+			srcPath, rErr = containedPath(t.Dir, srcName)
+			if rErr == nil {
+				data, rErr = os.ReadFile(srcPath)
+			}
 		}
 		if rErr != nil {
 			return fmt.Errorf("reading template file %s: %w", srcName, rErr)
@@ -332,7 +382,11 @@ func loadTemplate(dir string) (*Template, error) {
 		return nil, err
 	}
 	for _, f := range t.Files {
-		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+		fp, err := containedPath(dir, f)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := os.Stat(fp); err != nil {
 			return nil, fmt.Errorf("template file %q listed in template.ini not found", f)
 		}
 	}
@@ -340,7 +394,7 @@ func loadTemplate(dir string) (*Template, error) {
 }
 
 func loadEmbeddedTemplate(prefix string) (*Template, error) {
-	iniPath := filepath.Join(prefix, "template.ini")
+	iniPath := path.Join(prefix, "template.ini")
 	data, err := fs.ReadFile(embeddedTemplates, iniPath)
 	if err != nil {
 		return nil, fmt.Errorf("reading embedded template.ini: %w", err)
@@ -350,7 +404,11 @@ func loadEmbeddedTemplate(prefix string) (*Template, error) {
 		return nil, err
 	}
 	for _, f := range t.Files {
-		if _, err := fs.Stat(embeddedTemplates, filepath.Join(prefix, f)); err != nil {
+		cleanRel, err := safeRelPath(f)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := fs.Stat(embeddedTemplates, path.Join(prefix, cleanRel)); err != nil {
 			return nil, fmt.Errorf("template file %q listed in template.ini not found", f)
 		}
 	}
