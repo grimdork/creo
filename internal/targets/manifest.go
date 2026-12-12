@@ -1,6 +1,7 @@
 package targets
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,15 +140,19 @@ func parseManifest(path string) (*PackageManifest, error) {
 				if archName == "" {
 					continue
 				}
-				om := &PackageManifest{
-					Scripts: make(map[string]string),
+				om := m.ArchOverrides[archName]
+				if om == nil {
+					om = &PackageManifest{
+						Scripts: make(map[string]string),
+					}
+					m.ArchOverrides[archName] = om
 				}
 				for _, k := range sec.order {
 					vals := sec.fields[k]
 					if len(vals) == 0 {
 						continue
 					}
-					v := vals[0]
+					v := vals[len(vals)-1]
 					switch k {
 					case "maintainer":
 						om.Maintainer = v
@@ -164,20 +169,21 @@ func parseManifest(path string) (*PackageManifest, error) {
 					case "description":
 						om.Description = v
 					case "depends":
-						om.Depends = append(om.Depends, v)
+						om.Depends = append(om.Depends, vals...)
 					case "recommends":
-						om.Recommends = append(om.Recommends, v)
+						om.Recommends = append(om.Recommends, vals...)
 					case "suggests":
-						om.Suggests = append(om.Suggests, v)
+						om.Suggests = append(om.Suggests, vals...)
 					default:
 						if k == "preinstall" || k == "postinstall" || k == "preremove" || k == "postremove" {
 							om.Scripts[k] = v
 						} else {
-							om.Files = append(om.Files, fiat.ManifestFile{Dst: k, Src: v})
+							for _, fv := range vals {
+								om.Files = append(om.Files, fiat.ManifestFile{Dst: k, Src: fv})
+							}
 						}
 					}
 				}
-				m.ArchOverrides[archName] = om
 			}
 		}
 	}
@@ -215,20 +221,23 @@ func parseRawINI(data string) []rawSection {
 			continue
 		}
 
+		var key, value string
 		idx := strings.IndexByte(raw, '=')
 		if idx < 0 {
-			continue
+			key = trimmed
+		} else {
+			key = strings.TrimSpace(raw[:idx])
+			value = strings.TrimSpace(raw[idx+1:])
 		}
-
-		key := strings.TrimSpace(raw[:idx])
-		value := strings.TrimSpace(raw[idx+1:])
 
 		if key == "" {
 			continue
 		}
 
+		if _, exists := cur.fields[key]; !exists {
+			cur.order = append(cur.order, key)
+		}
 		cur.fields[key] = append(cur.fields[key], value)
-		cur.order = append(cur.order, key)
 	}
 
 	if cur != nil {
@@ -248,42 +257,80 @@ func defaultManifest(proj string) *PackageManifest {
 	}
 }
 
-func lookupManifest(f *fiat.File, t *fiat.Target) *PackageManifest {
+func mergeArchOverride(base, ov *PackageManifest) {
+	if ov == nil {
+		return
+	}
+	if ov.Maintainer != "" {
+		base.Maintainer = ov.Maintainer
+	}
+	if ov.Vendor != "" {
+		base.Vendor = ov.Vendor
+	}
+	if ov.Homepage != "" {
+		base.Homepage = ov.Homepage
+	}
+	if ov.License != "" {
+		base.License = ov.License
+	}
+	if ov.Section != "" {
+		base.Section = ov.Section
+	}
+	if ov.Priority != "" {
+		base.Priority = ov.Priority
+	}
+	if ov.Description != "" {
+		base.Description = ov.Description
+	}
+	base.Depends = append(base.Depends, ov.Depends...)
+	base.Recommends = append(base.Recommends, ov.Recommends...)
+	base.Suggests = append(base.Suggests, ov.Suggests...)
+	base.Files = append(base.Files, ov.Files...)
+	for k, v := range ov.Scripts {
+		base.Scripts[k] = v
+	}
+}
+
+func lookupManifest(f *fiat.File, t *fiat.Target) (*PackageManifest, error) {
 	proj := projectName(f)
+	dir := absDir(f)
 
 	for _, v := range t.Vars {
 		if v.Name == "manifest" && v.Value != "" {
 			expanded := fiat.Expand(v.Value, f.Vars, 0)
 			path := expanded
 			if !filepath.IsAbs(path) {
-				path = filepath.Join(filepath.Dir(f.Path()), path)
+				path = filepath.Join(dir, path)
 			}
-			if _, err := os.Stat(path); err == nil {
-				m, err := parseManifest(path)
-				if err != nil {
-					return defaultManifest(proj)
-				}
-				return m
+			m, err := parseManifest(path)
+			if err != nil {
+				return nil, fmt.Errorf("manifest %s: %w", expanded, err)
 			}
-			return defaultManifest(proj)
+			if len(t.Arch) == 1 {
+				mergeArchOverride(m, m.ArchOverrides[t.Arch[0]])
+			}
+			return m, nil
 		}
 	}
 
-	defaultPath := filepath.Join(filepath.Dir(f.Path()), "manifest.ini")
+	defaultPath := filepath.Join(dir, "manifest.ini")
 	if _, err := os.Stat(defaultPath); err == nil {
 		m, err := parseManifest(defaultPath)
 		if err != nil {
-			return defaultManifest(proj)
+			return nil, fmt.Errorf("manifest.ini: %w", err)
 		}
-		return m
+		if len(t.Arch) == 1 {
+			mergeArchOverride(m, m.ArchOverrides[t.Arch[0]])
+		}
+		return m, nil
 	}
 
-	return defaultManifest(proj)
+	return defaultManifest(proj), nil
 }
 
 func projectName(f *fiat.File) string {
 	if v, ok := f.Vars["PROJECT"]; ok && v.Value != "" {
 		return v.Value
 	}
-	return filepath.Base(filepath.Dir(f.Path()))
+	return filepath.Base(absDir(f))
 }

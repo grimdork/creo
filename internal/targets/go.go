@@ -32,6 +32,7 @@ func applyGo(f *fiat.File, t *fiat.Target) {
 
 	proj := ModuleName(absDir)
 	setDefaultVar(f.Vars, "PROJECT", proj)
+	proj = f.Vars["PROJECT"].Value
 	setDefaultVar(f.Vars, "GO", "go build")
 	setDefaultVar(f.Vars, "GODEBUGFLAGS", `-gcflags="all=-N -l"`)
 
@@ -57,7 +58,7 @@ func applyGo(f *fiat.File, t *fiat.Target) {
 
 	if t.Sources == "" {
 		if srcDir != "" {
-			t.Sources = srcDir + "/*.go"
+			t.Sources = srcDir + "/*.go go.mod go.sum"
 		} else {
 			t.Sources = "*.go go.mod go.sum"
 		}
@@ -75,8 +76,12 @@ func applyGo(f *fiat.File, t *fiat.Target) {
 		}
 		pkg := ""
 		if srcDir != "" {
-			pkg = " " + srcDir
+			if !strings.HasPrefix(srcDir, ".") && !strings.HasPrefix(srcDir, "/") {
+				pkg = " ./" + srcDir
+			} else {
+				pkg = " " + srcDir
+			}
 		}
-		t.Cmds = append(t.Cmds, "$GO $args -buildvcs=false "+flags+verPost+" -o $bin"+pkg)
+		t.Cmds = append(t.Cmds, `$GO $args -buildvcs=false `+flags+verPost+` -o "$bin"`+pkg)
 	}
 }

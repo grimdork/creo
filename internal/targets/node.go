@@ -1,6 +1,7 @@
 package targets
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,27 +15,16 @@ func NodeProjectName(dir string) string {
 	if err != nil {
 		return filepath.Base(dir)
 	}
-	var name string
-	inKey := false
-	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, `"name"`) {
-			parts := strings.SplitN(line, ":", 2)
-			if len(parts) == 2 {
-				name = strings.TrimSpace(parts[1])
-				name = strings.Trim(name, `",`)
-				if idx := strings.IndexByte(name, '@'); idx >= 0 && strings.HasPrefix(name, "@") {
-					scopeParts := strings.SplitN(name, "/", 2)
-					if len(scopeParts) == 2 {
-						name = scopeParts[1]
-					}
-				}
-				inKey = true
-				break
+	var pkg struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(data, &pkg); err == nil && pkg.Name != "" {
+		name := pkg.Name
+		if strings.HasPrefix(name, "@") {
+			if parts := strings.SplitN(name, "/", 2); len(parts) == 2 && parts[1] != "" {
+				return parts[1]
 			}
 		}
-	}
-	if inKey && name != "" {
 		return name
 	}
 	return filepath.Base(dir)
@@ -61,7 +51,7 @@ func applyNode(f *fiat.File, t *fiat.Target) {
 	setDefaultVar(f.Vars, pmVar, pm)
 
 	if t.Sources == "" {
-		t.Sources = "*.js *.jsx *.ts *.tsx package.json tsconfig.json"
+		t.Sources = "*.js *.jsx *.ts *.tsx src/**/*.js src/**/*.jsx src/**/*.ts src/**/*.tsx package.json tsconfig.json"
 	}
 
 	t.Bin = expandBin(f, t, "dist")

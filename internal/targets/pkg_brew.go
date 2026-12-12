@@ -6,8 +6,11 @@ import (
 	"github.com/grimdork/creo/internal/fiat"
 )
 
-func applyBrew(f *fiat.File, t *fiat.Target) {
-	m := lookupManifest(f, t)
+func applyBrew(f *fiat.File, t *fiat.Target) error {
+	m, err := lookupManifest(f, t)
+	if err != nil {
+		return err
+	}
 
 	proj := projectName(f)
 	bd := BuildDir(f)
@@ -49,13 +52,19 @@ func applyBrew(f *fiat.File, t *fiat.Target) {
 		}
 	}
 
-	t.Arch = []string{"arm64"}
-	t.OS = []string{"darwin"}
+	if len(t.Arch) == 0 {
+		t.Arch = []string{"arm64"}
+	}
+	if len(t.OS) == 0 {
+		t.OS = []string{"darwin"}
+	}
 	t.Bin = expandBin(f, t, cfg.Output)
+	cfg.Output = t.Bin
 	t.Brew = cfg
 	if len(t.Tmp) == 0 {
 		t.Tmp = []string{".creo/$THIS-tap"}
 	}
+	return nil
 }
 
 func formulaClassName(name string) string {

@@ -2,6 +2,9 @@ package targets
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/grimdork/creo/internal/fiat"
@@ -22,8 +25,16 @@ type nfpmPkg struct {
 	scripts     map[string]string
 }
 
-func readNfpmConfig(f *fiat.File, t *fiat.Target) *nfpmPkg {
-	m := lookupManifest(f, t)
+func readNfpmConfig(f *fiat.File, t *fiat.Target) (*nfpmPkg, error) {
+	m, err := lookupManifest(f, t)
+	if err != nil {
+		return nil, err
+	}
+
+	desc := m.Description
+	if desc == "" && t.Desc != "" {
+		desc = t.Desc
+	}
 
 	p := &nfpmPkg{
 		maintainer:  m.Maintainer,
@@ -32,7 +43,7 @@ func readNfpmConfig(f *fiat.File, t *fiat.Target) *nfpmPkg {
 		license:     m.License,
 		section:     m.Section,
 		priority:    m.Priority,
-		description: m.Description,
+		description: desc,
 		depends:     m.Depends,
 		recommends:  m.Recommends,
 		suggests:    m.Suggests,
@@ -76,42 +87,51 @@ func readNfpmConfig(f *fiat.File, t *fiat.Target) *nfpmPkg {
 		p.priority = DefPriority
 	}
 
-	return p
+	return p, nil
 }
 
-func applyDeb(f *fiat.File, t *fiat.Target) {
-	applyNfpm(f, t, "deb", "deb")
+func applyDeb(f *fiat.File, t *fiat.Target) error {
+	return applyNfpm(f, t, "deb", "deb")
 }
 
-func applyRpm(f *fiat.File, t *fiat.Target) {
-	applyNfpm(f, t, "rpm", "rpm")
+func applyRpm(f *fiat.File, t *fiat.Target) error {
+	return applyNfpm(f, t, "rpm", "rpm")
 }
 
-func applyNfpm(f *fiat.File, t *fiat.Target, packager, ext string) {
-	p := readNfpmConfig(f, t)
+func applyNfpm(f *fiat.File, t *fiat.Target, packager, ext string) error {
+	p, err := readNfpmConfig(f, t)
+	if err != nil {
+		return err
+	}
 	proj := projectName(f)
 	ver := versionClean(f)
 	bd := BuildDir(f)
 	defBin := fmt.Sprintf("%s/%s_%s_$arch.%s", bd, proj, ver, ext)
 	t.Bin = expandBin(f, t, defBin)
 
-	yamlContent := buildNfpmYAML(t, proj, ver, p)
+	yamlContent := buildNfpmYAML(absDir(f), t, proj, ver, p)
+
+	delim := "CREO_NFPM_YAML_EOF"
+	for strings.Contains(yamlContent, delim) {
+		delim += "_"
+	}
 
 	cfgFile := ".creo/$THIS-$arch.yaml"
 	cmds := []string{
 		"mkdir -p .creo",
-		"cat > " + cfgFile + " << 'YAML'\n" + yamlContent + "YAML",
-		"nfpm pkg --config " + cfgFile + " --packager " + packager + " --target $bin",
-		"rm -f " + cfgFile,
+		`cat > "` + cfgFile + `" << '` + delim + `'` + "\n" + yamlContent + delim,
+		`nfpm pkg --config "` + cfgFile + `" --packager ` + packager + ` --target "$bin"`,
+		`rm -f "` + cfgFile + `"`,
 	}
 
 	t.Cmds = cmds
 	if len(t.Tmp) == 0 {
 		t.Tmp = []string{".creo/$THIS-*.yaml"}
 	}
+	return nil
 }
 
-func buildNfpmYAML(t *fiat.Target, proj, ver string, p *nfpmPkg) string {
+func buildNfpmYAML(dir string, t *fiat.Target, proj, ver string, p *nfpmPkg) string {
 	var b strings.Builder
 
 	str := func(v string) string {
@@ -121,8 +141,8 @@ func buildNfpmYAML(t *fiat.Target, proj, ver string, p *nfpmPkg) string {
 		return fmt.Sprintf("%q", v)
 	}
 
-	fmt.Fprintf(&b, "name: %s\n", proj)
-	fmt.Fprintf(&b, "arch: $arch\n")
+	fmt.Fprintf(&b, "name: %s\n", str(proj))
+	fmt.Fprintf(&b, "arch: %s\n", str("$arch"))
 	fmt.Fprintf(&b, "version: %s\n", str(ver))
 	fmt.Fprintf(&b, "maintainer: %s\n", str(p.maintainer))
 	if p.description != "" {
@@ -135,14 +155,14 @@ func buildNfpmYAML(t *fiat.Target, proj, ver string, p *nfpmPkg) string {
 		fmt.Fprintf(&b, "homepage: %s\n", str(p.homepage))
 	}
 	fmt.Fprintf(&b, "license: %s\n", str(p.license))
-	fmt.Fprintf(&b, "section: %s\n", p.section)
-	fmt.Fprintf(&b, "priority: %s\n", p.priority)
+	fmt.Fprintf(&b, "section: %s\n", str(p.section))
+	fmt.Fprintf(&b, "priority: %s\n", str(p.priority))
 
 	b.WriteString("contents:\n")
 
 	writeEntry := func(src, dst string, mode string) {
-		fmt.Fprintf(&b, "  - src: %s\n", src)
-		fmt.Fprintf(&b, "    dst: %s\n", dst)
+		fmt.Fprintf(&b, "  - src: %s\n", str(src))
+		fmt.Fprintf(&b, "    dst: %s\n", str(dst))
 		if mode != "" {
 			fmt.Fprintf(&b, "    file_info:\n")
 			fmt.Fprintf(&b, "      mode: %s\n", mode)
@@ -165,10 +185,14 @@ func buildNfpmYAML(t *fiat.Target, proj, ver string, p *nfpmPkg) string {
 	}
 
 	if !hasReadme {
-		writeEntry("README.md", "/usr/share/doc/"+proj+"/README.md", "0644")
+		if _, err := os.Stat(filepath.Join(dir, "README.md")); err == nil {
+			writeEntry("README.md", "/usr/share/doc/"+proj+"/README.md", "0644")
+		}
 	}
 	if !hasLicense {
-		writeEntry("LICENSE", "/usr/share/doc/"+proj+"/LICENSE", "0644")
+		if _, err := os.Stat(filepath.Join(dir, "LICENSE")); err == nil {
+			writeEntry("LICENSE", "/usr/share/doc/"+proj+"/LICENSE", "0644")
+		}
 	}
 
 	for _, ef := range p.files {
@@ -178,25 +202,30 @@ func buildNfpmYAML(t *fiat.Target, proj, ver string, p *nfpmPkg) string {
 	if len(p.depends) > 0 {
 		b.WriteString("depends:\n")
 		for _, d := range p.depends {
-			fmt.Fprintf(&b, "  - %s\n", d)
+			fmt.Fprintf(&b, "  - %s\n", str(d))
 		}
 	}
 	if len(p.recommends) > 0 {
 		b.WriteString("recommends:\n")
 		for _, d := range p.recommends {
-			fmt.Fprintf(&b, "  - %s\n", d)
+			fmt.Fprintf(&b, "  - %s\n", str(d))
 		}
 	}
 	if len(p.suggests) > 0 {
 		b.WriteString("suggests:\n")
 		for _, d := range p.suggests {
-			fmt.Fprintf(&b, "  - %s\n", d)
+			fmt.Fprintf(&b, "  - %s\n", str(d))
 		}
 	}
 	if len(p.scripts) > 0 {
 		b.WriteString("scripts:\n")
-		for typ, scriptPath := range p.scripts {
-			fmt.Fprintf(&b, "  %s: %s\n", typ, scriptPath)
+		keys := make([]string, 0, len(p.scripts))
+		for typ := range p.scripts {
+			keys = append(keys, typ)
+		}
+		slices.Sort(keys)
+		for _, typ := range keys {
+			fmt.Fprintf(&b, "  %s: %s\n", str(typ), str(p.scripts[typ]))
 		}
 	}
 

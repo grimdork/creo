@@ -9,8 +9,11 @@ import (
 	"github.com/grimdork/creo/internal/fiat"
 )
 
-func applyOci(f *fiat.File, t *fiat.Target) {
-	m := lookupManifest(f, t)
+func applyOci(f *fiat.File, t *fiat.Target) error {
+	m, err := lookupManifest(f, t)
+	if err != nil {
+		return err
+	}
 
 	cfg := &fiat.OCIConfig{
 		AppDir: DefAppDir,
@@ -50,7 +53,7 @@ func applyOci(f *fiat.File, t *fiat.Target) {
 		case "from":
 			cfg.BaseImage = val
 		case "sbom":
-			cfg.SBOM = v.Value == "true" || v.Value == "1"
+			cfg.SBOM = val == "true" || val == "1"
 		case "entrypoint":
 			cfg.Entrypoint = val
 		default:
@@ -77,9 +80,13 @@ func applyOci(f *fiat.File, t *fiat.Target) {
 	if cfg.Tarball != "" {
 		t.Bin = cfg.Tarball
 	}
+	return nil
 }
 
 func applyRegistryAlias(f *fiat.File, t *fiat.Target, cfg *fiat.OCIConfig) {
+	if cfg.Region == "" {
+		cfg.Region = resolveRegion(f, t)
+	}
 	if cfg.Repo == "" {
 		owner := resolveOwner(f, t)
 		imgName := t.Name
@@ -95,9 +102,6 @@ func applyRegistryAlias(f *fiat.File, t *fiat.Target, cfg *fiat.OCIConfig) {
 		}
 		if cfg.CredHelper == "" {
 			r := cfg.Region
-			if r == "" {
-				r = resolveRegion(f, t)
-			}
 			if r == "" {
 				r = DefECRRegion
 			}
@@ -155,26 +159,29 @@ func scwRegion(region string) string {
 
 func resolveOwner(f *fiat.File, t *fiat.Target) string {
 	for _, v := range t.Vars {
-		if v.Name == "OWNER" {
-			return v.Value
+		if v.Name == "OWNER" || v.Name == "owner" {
+			return fiat.Expand(v.Value, f.Vars, 0)
 		}
 	}
 	if v, ok := f.Vars["OWNER"]; ok {
-		return v.Value
+		return fiat.Expand(v.Value, f.Vars, 0)
 	}
 	if s := os.Getenv("CREO_OWNER"); s != "" {
 		return s
 	}
+	dir := absDir(f)
 	if t.LangAlias == "ghcr" {
-		if owner := ownerFromGit(); owner != "" {
+		if owner := ownerFromGit(dir); owner != "" {
 			return owner
 		}
 	}
-	return filepath.Base(absDir(f))
+	return filepath.Base(dir)
 }
 
-func ownerFromGit() string {
-	out, err := exec.Command("git", "remote", "get-url", "origin").Output()
+func ownerFromGit(dir string) string {
+	cmd := exec.Command("git", "remote", "get-url", "origin")
+	cmd.Dir = dir
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}

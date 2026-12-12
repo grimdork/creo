@@ -51,6 +51,7 @@ func applyC(f *fiat.File, t *fiat.Target) {
 
 	proj := filepath.Base(absDir)
 	setDefaultVar(f.Vars, "PROJECT", proj)
+	proj = f.Vars["PROJECT"].Value
 
 	bd := BuildDir(f)
 	defBin := bd + "/" + proj
@@ -67,7 +68,7 @@ func applyC(f *fiat.File, t *fiat.Target) {
 		if isDebug(t) {
 			flags = "$CDEBUGFLAGS"
 		}
-		t.Cmds = append(t.Cmds, "mkdir -p $BUILDDIR && $CC $args "+flags+" $LDFLAGS -o $bin $sources $LIBS")
+		t.Cmds = append(t.Cmds, `mkdir -p "$(dirname "$bin")" && $CC $args `+flags+` $LDFLAGS -o "$bin" $sources $LIBS`)
 	}
 }
 
@@ -100,6 +101,7 @@ func applyCxx(f *fiat.File, t *fiat.Target) {
 
 	proj := filepath.Base(absDir)
 	setDefaultVar(f.Vars, "PROJECT", proj)
+	proj = f.Vars["PROJECT"].Value
 
 	bd := BuildDir(f)
 	defBin := bd + "/" + proj
@@ -116,6 +118,6 @@ func applyCxx(f *fiat.File, t *fiat.Target) {
 		if isDebug(t) {
 			flags = "$CXXDEBUGFLAGS"
 		}
-		t.Cmds = append(t.Cmds, "mkdir -p $BUILDDIR && $CXX $args "+flags+" $LDFLAGS -o $bin $sources $LIBS")
+		t.Cmds = append(t.Cmds, `mkdir -p "$(dirname "$bin")" && $CXX $args `+flags+` $LDFLAGS -o "$bin" $sources $LIBS`)
 	}
 }

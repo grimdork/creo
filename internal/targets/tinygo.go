@@ -9,6 +9,7 @@ func applyTinyGo(f *fiat.File, t *fiat.Target) {
 
 	proj := ModuleName(absDir)
 	setDefaultVar(f.Vars, "PROJECT", proj)
+	proj = f.Vars["PROJECT"].Value
 	setDefaultVar(f.Vars, "TINYGO", "tinygo build")
 	setDefaultVar(f.Vars, "TINYGOFLAGS", "-no-debug -panic=trap -scheduler=none")
 
@@ -21,6 +22,6 @@ func applyTinyGo(f *fiat.File, t *fiat.Target) {
 	}
 
 	if len(t.Cmds) == 0 {
-		t.Cmds = append(t.Cmds, "$TINYGO $TINYGOFLAGS -o $bin")
+		t.Cmds = append(t.Cmds, `$TINYGO $args $TINYGOFLAGS -o "$bin"`)
 	}
 }

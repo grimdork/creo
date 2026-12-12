@@ -17,7 +17,7 @@ func initGoMod(dir, name string, force, verbose bool) error {
 		mod := exec.Command("go", "mod", "init", name)
 		mod.Dir = dir
 		if out, err := mod.CombinedOutput(); err != nil {
-			return fmt.Errorf(errGoModInit, strings.TrimSpace(string(out)))
+			return fmt.Errorf(errGoModInit, err, strings.TrimSpace(string(out)))
 		}
 		if verbose {
 			fx.Println("  {success}Initialised Go module{@}")
@@ -29,7 +29,7 @@ func initGoMod(dir, name string, force, verbose bool) error {
 		mod := exec.Command("go", "mod", "init", name)
 		mod.Dir = dir
 		if out, err := mod.CombinedOutput(); err != nil {
-			return fmt.Errorf(errGoModInit, strings.TrimSpace(string(out)))
+			return fmt.Errorf(errGoModInit, err, strings.TrimSpace(string(out)))
 		}
 		if verbose {
 			fx.Println("  {success}Reinitialised Go module{@}")
@@ -42,10 +42,12 @@ func initGoMod(dir, name string, force, verbose bool) error {
 
 func runGofmt(dir string) error {
 	if out, err := exec.Command("gofmt", "-w", dir).CombinedOutput(); err != nil {
-		return fmt.Errorf(errGofmt, strings.TrimSpace(string(out)))
+		return fmt.Errorf(errGofmt, err, strings.TrimSpace(string(out)))
 	}
-	if out, err := exec.Command("goimports", "-w", dir).CombinedOutput(); err != nil {
-		return fmt.Errorf(errGoImports, strings.TrimSpace(string(out)))
+	if _, err := exec.LookPath("goimports"); err == nil {
+		if out, err := exec.Command("goimports", "-w", dir).CombinedOutput(); err != nil {
+			return fmt.Errorf(errGoImports, err, strings.TrimSpace(string(out)))
+		}
 	}
 	return nil
 }
@@ -54,7 +56,7 @@ func runGoModTidy(dir string) error {
 	tidy := exec.Command("go", "mod", "tidy")
 	tidy.Dir = dir
 	if out, err := tidy.CombinedOutput(); err != nil {
-		return fmt.Errorf(errGoModTidy, strings.TrimSpace(string(out)))
+		return fmt.Errorf(errGoModTidy, err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
@@ -90,7 +92,7 @@ func main() {
 
 	verContent := fmt.Sprintf(`package main
 
-var Name = "%s"
+var Name = %q
 
 var version string
 `, name)
@@ -157,11 +159,12 @@ func InitTinyGo(dir string, force, verbose bool) ([]string, error) {
 		return nil, err
 	}
 
+	existed := fiat.FindTarget(file, "build") != nil
 	if err := writeGoSources(dir, name, force, verbose, file); err != nil {
 		return nil, err
 	}
 
-	if bt := fiat.FindTarget(file, "build"); bt != nil {
+	if bt := fiat.FindTarget(file, "build"); bt != nil && (!existed || force) {
 		bt.Language = LangTinyGo
 		bt.Desc = "Build with TinyGo"
 	}
@@ -186,8 +189,8 @@ func InitOci(dir string, force, verbose bool) ([]string, error) {
 		return nil, err
 	}
 
+	_, name := absDirName(dir)
 	if fiat.FindTarget(file, "build") == nil {
-		_, name := absDirName(dir)
 		if err := writeGoSources(dir, name, force, verbose, file); err != nil {
 			return nil, err
 		}
@@ -208,7 +211,7 @@ func InitOci(dir string, force, verbose bool) ([]string, error) {
 		fx.Println("  {warning}Skipped oci target (already exists){@}")
 	}
 
-	if fiat.FindTarget(file, "build") != nil {
+	if bt := fiat.FindTarget(file, "build"); bt != nil && (bt.Language == LangGo || bt.Language == LangTinyGo) {
 		if err := runGofmt(dir); err != nil {
 			return nil, err
 		}
@@ -221,5 +224,5 @@ func InitOci(dir string, force, verbose bool) ([]string, error) {
 		return nil, err
 	}
 
-	return []string{"/" + filepath.Base(dir), GitignoreBuild, GitignoreCreo}, nil
+	return []string{"/" + name, GitignoreBuild, GitignoreCreo}, nil
 }

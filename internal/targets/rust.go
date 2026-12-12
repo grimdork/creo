@@ -8,6 +8,21 @@ import (
 	"github.com/grimdork/creo/internal/fiat"
 )
 
+// stripTOMLValue extracts a TOML string value, stripping any trailing # comment outside quotes.
+func stripTOMLValue(raw string) string {
+	s := strings.TrimSpace(raw)
+	if len(s) > 0 && (s[0] == '"' || s[0] == '\'') {
+		q := s[0]
+		if end := strings.IndexByte(s[1:], q); end >= 0 {
+			return s[1 : 1+end]
+		}
+	}
+	if idx := strings.IndexByte(s, '#'); idx >= 0 {
+		s = strings.TrimSpace(s[:idx])
+	}
+	return strings.Trim(s, "'\"")
+}
+
 // CrateName reads the crate name from Cargo.toml.
 func CrateName(dir string) string {
 	data, err := os.ReadFile(filepath.Join(dir, "Cargo.toml"))
@@ -27,10 +42,10 @@ func CrateName(dir string) string {
 			}
 			if strings.HasPrefix(line, "name") {
 				parts := strings.SplitN(line, "=", 2)
-				if len(parts) == 2 {
-					name := strings.TrimSpace(parts[1])
-					name = strings.Trim(name, "'\"")
-					return name
+				if len(parts) == 2 && strings.TrimSpace(parts[0]) == "name" {
+					if name := stripTOMLValue(parts[1]); name != "" {
+						return name
+					}
 				}
 			}
 		}
@@ -81,11 +96,12 @@ func applyRust(f *fiat.File, t *fiat.Target) {
 
 	setDefaultVar(f.Vars, "CARGO", "cargo")
 	setDefaultVar(f.Vars, "PROJECT", crateName)
+	proj := f.Vars["PROJECT"].Value
 
 	bd := BuildDir(f)
-	defBin := bd + "/release/" + crateName
+	defBin := bd + "/release/" + proj
 	if isDebug(t) {
-		defBin = bd + "/debug/" + crateName
+		defBin = bd + "/debug/" + proj
 	}
 	t.Bin = expandBin(f, t, defBin)
 
@@ -104,6 +120,6 @@ func applyRust(f *fiat.File, t *fiat.Target) {
 			release = ""
 			profile = "debug"
 		}
-		t.Cmds = append(t.Cmds, `$CARGO build`+release+` $args 2>&1 && mkdir -p "$(dirname "$bin")" && cp "target/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}`+profile+`/$PROJECT" "$bin"`)
+		t.Cmds = append(t.Cmds, `ext=""; [ "$os" = "windows" ] && ext=".exe"; $CARGO build`+release+` $args 2>&1 && mkdir -p "$(dirname "$bin")" && cp "target/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}`+profile+`/`+crateName+`${ext}" "$bin"`)
 	}
 }

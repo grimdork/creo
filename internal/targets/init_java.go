@@ -9,6 +9,26 @@ import (
 	"github.com/grimdork/creo/internal/fiat"
 )
 
+func sanitiseIdent(name string) string {
+	var b strings.Builder
+	for i, r := range strings.ToLower(name) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9' && i > 0) || r == '_' {
+			b.WriteRune(r)
+		} else {
+			if i == 0 && r >= '0' && r <= '9' {
+				b.WriteByte('_')
+				b.WriteRune(r)
+			} else {
+				b.WriteByte('_')
+			}
+		}
+	}
+	if b.Len() == 0 {
+		return "app"
+	}
+	return b.String()
+}
+
 // InitJava scaffolds a Java/Kotlin project with Gradle build files and a basic source.
 func InitJava(dir string, force, verbose bool) ([]string, error) {
 	file, err := ensureFiat(dir)
@@ -26,11 +46,10 @@ func InitJava(dir string, force, verbose bool) ([]string, error) {
 	}
 
 	_, proj := absDirName(dir)
-	pkg := "com." + strings.ToLower(proj)
+	pkg := "com." + sanitiseIdent(proj)
 	pkgPath := strings.ReplaceAll(pkg, ".", "/")
 
-	settings := `rootProject.name = "` + proj + `"
-`
+	settings := fmt.Sprintf("rootProject.name = %q\n", proj)
 	if err := tryWrite(filepath.Join(dir, "settings.gradle.kts"), settings,
 		force, verbose, "settings.gradle.kts"); err != nil {
 		return nil, err

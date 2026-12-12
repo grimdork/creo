@@ -27,12 +27,13 @@ func InitRust(dir string, force, verbose bool) ([]string, error) {
 		file.AddTarget(bt)
 	}
 
+	_, name := absDirName(dir)
 	cargoPath := filepath.Join(dir, "Cargo.toml")
 	if _, err := os.Stat(cargoPath); os.IsNotExist(err) {
-		cmd := exec.Command("cargo", "init", "--name", filepath.Base(dir))
+		cmd := exec.Command("cargo", "init", "--name", name)
 		cmd.Dir = dir
 		if out, err := cmd.CombinedOutput(); err != nil {
-			return nil, fmt.Errorf(errCargoInit, strings.TrimSpace(string(out)))
+			return nil, fmt.Errorf(errCargoInit, err, strings.TrimSpace(string(out)))
 		}
 		if verbose {
 			fx.Println("  {success}Initialised Cargo project{@}")
@@ -41,10 +42,10 @@ func InitRust(dir string, force, verbose bool) ([]string, error) {
 		if err := os.Remove(cargoPath); err != nil && !os.IsNotExist(err) {
 			return nil, fmt.Errorf("removing Cargo.toml: %w", err)
 		}
-		cmd := exec.Command("cargo", "init", "--name", filepath.Base(dir))
+		cmd := exec.Command("cargo", "init", "--name", name)
 		cmd.Dir = dir
 		if out, err := cmd.CombinedOutput(); err != nil {
-			return nil, fmt.Errorf(errCargoInit, strings.TrimSpace(string(out)))
+			return nil, fmt.Errorf(errCargoInit, err, strings.TrimSpace(string(out)))
 		}
 		if verbose {
 			fx.Println("  {success}Reinitialised Cargo project{@}")

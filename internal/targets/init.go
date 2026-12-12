@@ -177,7 +177,7 @@ func InitProjectWithTemplate(lang, tmplName string, extraVars map[string]string,
 
 	switch lang {
 	case LangGo, LangTinyGo:
-		if err := initGoMod(".", dirProjectName(), force, verbose); err != nil {
+		if err := initGoMod(".", extraVars["PROJECT"], force, verbose); err != nil {
 			return err
 		}
 		if err := runGoModTidy("."); err != nil {
@@ -215,7 +215,7 @@ func WriteIgnores(lines []string, verbose bool) error {
 		}
 		content := string(data)
 		existing := strings.Split(content, "\n")
-		added := false
+		var toAdd []string
 		for _, line := range lines {
 			found := false
 			for _, el := range existing {
@@ -225,20 +225,28 @@ func WriteIgnores(lines []string, verbose bool) error {
 				}
 			}
 			if !found {
-				f, err := os.OpenFile(".gitignore", os.O_APPEND|os.O_WRONLY, 0644)
-				if err != nil {
-					return fmt.Errorf("appending to .gitignore: %w", err)
-				}
-				if _, err := f.WriteString(line + "\n"); err != nil {
-					f.Close()
-					return fmt.Errorf("writing .gitignore: %w", err)
-				}
-				f.Close()
-				added = true
+				toAdd = append(toAdd, line)
 			}
 		}
-		if added && verbose {
-			fx.Println("  {success}Updated .gitignore{@}")
+		if len(toAdd) > 0 {
+			f, err := os.OpenFile(".gitignore", os.O_APPEND|os.O_WRONLY, 0644)
+			if err != nil {
+				return fmt.Errorf("appending to .gitignore: %w", err)
+			}
+			var prefix string
+			if len(content) > 0 && !strings.HasSuffix(content, "\n") {
+				prefix = "\n"
+			}
+			if _, err := f.WriteString(prefix + strings.Join(toAdd, "\n") + "\n"); err != nil {
+				f.Close()
+				return fmt.Errorf("writing .gitignore: %w", err)
+			}
+			if err := f.Close(); err != nil {
+				return fmt.Errorf("closing .gitignore: %w", err)
+			}
+			if verbose {
+				fx.Println("  {success}Updated .gitignore{@}")
+			}
 		} else if verbose {
 			fx.Println("  {warning}Skipped .gitignore{@}")
 		}

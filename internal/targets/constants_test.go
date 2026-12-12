@@ -207,13 +207,13 @@ func TestGoSRCDIR(t *testing.T) {
 		t.Fatalf("expected 1 target, got %d", len(f.Targets))
 	}
 	trg := f.Targets[0]
-	if trg.Sources != "./cmd/server/*.go" {
-		t.Fatalf("expected sources './cmd/server/*.go', got %q", trg.Sources)
+	if trg.Sources != "./cmd/server/*.go go.mod go.sum" {
+		t.Fatalf("expected sources './cmd/server/*.go go.mod go.sum', got %q", trg.Sources)
 	}
 	if len(trg.Cmds) == 0 {
 		t.Fatal("expected a cmd")
 	}
-	if trg.Cmds[0] != "$GO $args -buildvcs=false -trimpath -ldflags=\"-s -w -buildid=reproducible -X main.version=$VERSION\" -o $bin ./cmd/server" {
+	if trg.Cmds[0] != `$GO $args -buildvcs=false -trimpath -ldflags="-s -w -buildid=reproducible -X main.version=$VERSION" -o "$bin" ./cmd/server` {
 		t.Fatalf("unexpected cmd: %s", trg.Cmds[0])
 	}
 }
@@ -1512,5 +1512,87 @@ func TestFormulaClassName(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("formulaClassName(%q) = %q, want %q", tc.input, got, tc.want)
 		}
+	}
+}
+
+func TestManifestParsingAndOverrides(t *testing.T) {
+	dir := t.TempDir()
+	manifestContent := `[package]
+maintainer = Alice <alice@example.com>
+description = Example tool
+
+[depends]
+curl
+libc6 = (>= 2.31)
+libc6 = (>= 2.32)
+
+[arch:arm64]
+depends = libarm1
+depends = libarm2
+`
+	if err := os.WriteFile(filepath.Join(dir, "manifest.ini"), []byte(manifestContent), 0644); err != nil {
+		t.Fatal(err)
+	}
+	fiatContent := "deb: deb\narch=arm64\n"
+	fpath := filepath.Join(dir, "fiat")
+	if err := os.WriteFile(fpath, []byte(fiatContent), 0644); err != nil {
+		t.Fatal(err)
+	}
+	f, err := fiat.Parse(fpath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Apply(f); err != nil {
+		t.Fatal(err)
+	}
+	m, err := lookupManifest(f, f.Targets[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Depends) != 5 {
+		t.Fatalf("expected 5 depends (no duplicate order), got %d: %v", len(m.Depends), m.Depends)
+	}
+	if m.Depends[0] != "curl" {
+		t.Fatalf("expected bare depend 'curl', got %q", m.Depends[0])
+	}
+}
+
+func TestExplicitMissingManifestReturnsError(t *testing.T) {
+	dir := t.TempDir()
+	fpath := filepath.Join(dir, "fiat")
+	if err := os.WriteFile(fpath, []byte("deb: deb\nmanifest=missing.ini\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	f, err := fiat.Parse(fpath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Apply(f); err == nil {
+		t.Fatal("expected error for missing explicit manifest")
+	}
+}
+
+func TestProjectNameParsers(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "Cargo.toml"), []byte("[package]\nname = \"demo\" # comment\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got := CrateName(dir); got != "demo" {
+		t.Fatalf("CrateName with comment: got %q, want demo", got)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"@scope/widget","version":"1.0.0"}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got := NodeProjectName(dir); got != "widget" {
+		t.Fatalf("NodeProjectName: got %q, want widget", got)
+	}
+
+	pom := `<project><parent><artifactId>parent-app</artifactId></parent><artifactId>child-app</artifactId></project>`
+	if err := os.WriteFile(filepath.Join(dir, "pom.xml"), []byte(pom), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got := JavaProjectName(dir); got != "child-app" {
+		t.Fatalf("JavaProjectName(pom.xml): got %q, want child-app", got)
 	}
 }

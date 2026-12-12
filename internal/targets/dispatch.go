@@ -72,15 +72,25 @@ func Apply(f *fiat.File) error {
 		case LangJava, LangKotlin, LangGradle:
 			applyJava(f, t)
 		case LangOCI:
-			applyOci(f, t)
+			if err := applyOci(f, t); err != nil {
+				return err
+			}
 		case LangArchive:
-			applyArchive(f, t)
+			if err := applyArchive(f, t); err != nil {
+				return err
+			}
 		case LangDeb:
-			applyDeb(f, t)
+			if err := applyDeb(f, t); err != nil {
+				return err
+			}
 		case LangRpm:
-			applyRpm(f, t)
+			if err := applyRpm(f, t); err != nil {
+				return err
+			}
 		case LangBrew:
-			applyBrew(f, t)
+			if err := applyBrew(f, t); err != nil {
+				return err
+			}
 		default:
 			return fmt.Errorf(errUnknownLang, f.Path(), t.Language)
 		}

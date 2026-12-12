@@ -25,26 +25,40 @@ func gitConfigUser() string {
 	return name
 }
 
+func upsertTarget(file *fiat.File, nt *fiat.Target, force, verbose bool) {
+	existing := fiat.FindTarget(file, nt.Name)
+	if existing == nil {
+		file.AddTarget(nt)
+		if verbose {
+			fx.Println("  {success}Added {} target{@}", nt.Name)
+		}
+		return
+	}
+	if force {
+		*existing = *nt
+		if verbose {
+			fx.Println("  {success}Replaced {} target{@}", nt.Name)
+		}
+		return
+	}
+	if verbose {
+		fx.Println("  {warning}Skipped {} target (already exists){@}", nt.Name)
+	}
+}
+
 // InitArchive adds an archive target to the fiat file.
 func InitArchive(dir string, force, verbose bool) ([]string, error) {
 	file, err := ensureFiat(dir)
 	if err != nil {
 		return nil, err
 	}
-	if fiat.FindTarget(file, "archive") == nil {
-		at := &fiat.Target{
-			Name:     "archive",
-			Language: "archive",
-			Desc:     "Create release archive",
-			Requires: []string{"build"},
-		}
-		file.AddTarget(at)
-		if verbose {
-			fx.Println("  {success}Added archive target{@}")
-		}
-	} else if verbose {
-		fx.Println("  {warning}Skipped archive target (already exists){@}")
+	at := &fiat.Target{
+		Name:     "archive",
+		Language: "archive",
+		Desc:     "Create release archive",
+		Requires: []string{"build"},
 	}
+	upsertTarget(file, at, force, verbose)
 	if err := file.Write(); err != nil {
 		return nil, err
 	}
@@ -57,25 +71,18 @@ func InitDeb(dir string, force, verbose bool) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if fiat.FindTarget(file, "deb") == nil {
-		maint := gitConfigUser()
-		if maint == "" {
-			maint = DefMaintainer
-		}
-		dt := &fiat.Target{
-			Name:     "deb",
-			Language: "deb",
-			Desc:     "Create .deb package",
-			Requires: []string{"build"},
-		}
-		dt.Vars = append(dt.Vars, &fiat.Var{Name: "maintainer", Value: maint})
-		file.AddTarget(dt)
-		if verbose {
-			fx.Println("  {success}Added deb target{@}")
-		}
-	} else if verbose {
-		fx.Println("  {warning}Skipped deb target (already exists){@}")
+	maint := gitConfigUser()
+	if maint == "" {
+		maint = DefMaintainer
 	}
+	dt := &fiat.Target{
+		Name:     "deb",
+		Language: "deb",
+		Desc:     "Create .deb package",
+		Requires: []string{"build"},
+		Vars:     []*fiat.Var{{Name: "maintainer", Value: maint}},
+	}
+	upsertTarget(file, dt, force, verbose)
 	if err := file.Write(); err != nil {
 		return nil, err
 	}
@@ -88,25 +95,18 @@ func InitRpm(dir string, force, verbose bool) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if fiat.FindTarget(file, "rpm") == nil {
-		maint := gitConfigUser()
-		if maint == "" {
-			maint = DefMaintainer
-		}
-		rt := &fiat.Target{
-			Name:     "rpm",
-			Language: "rpm",
-			Desc:     "Create .rpm package",
-			Requires: []string{"build"},
-		}
-		rt.Vars = append(rt.Vars, &fiat.Var{Name: "maintainer", Value: maint})
-		file.AddTarget(rt)
-		if verbose {
-			fx.Println("  {success}Added rpm target{@}")
-		}
-	} else if verbose {
-		fx.Println("  {warning}Skipped rpm target (already exists){@}")
+	maint := gitConfigUser()
+	if maint == "" {
+		maint = DefMaintainer
 	}
+	rt := &fiat.Target{
+		Name:     "rpm",
+		Language: "rpm",
+		Desc:     "Create .rpm package",
+		Requires: []string{"build"},
+		Vars:     []*fiat.Var{{Name: "maintainer", Value: maint}},
+	}
+	upsertTarget(file, rt, force, verbose)
 	if err := file.Write(); err != nil {
 		return nil, err
 	}
@@ -119,21 +119,14 @@ func InitBrew(dir string, force, verbose bool) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if fiat.FindTarget(file, "brew") == nil {
-		bt := &fiat.Target{
-			Name:     "brew",
-			Language: "brew",
-			Desc:     "Create Homebrew formula",
-			Requires: []string{"archive"},
-		}
-		bt.Vars = append(bt.Vars, &fiat.Var{Name: "tap", Value: "user/homebrew-tools"})
-		file.AddTarget(bt)
-		if verbose {
-			fx.Println("  {success}Added brew target{@}")
-		}
-	} else if verbose {
-		fx.Println("  {warning}Skipped brew target (already exists){@}")
+	bt := &fiat.Target{
+		Name:     "brew",
+		Language: "brew",
+		Desc:     "Create Homebrew formula",
+		Requires: []string{"archive"},
+		Vars:     []*fiat.Var{{Name: "tap", Value: "user/homebrew-tools"}},
 	}
+	upsertTarget(file, bt, force, verbose)
 	if err := file.Write(); err != nil {
 		return nil, err
 	}

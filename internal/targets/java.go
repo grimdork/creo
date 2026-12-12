@@ -1,6 +1,7 @@
 package targets
 
 import (
+	"encoding/xml"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,15 +19,11 @@ func JavaProjectName(dir string) string {
 			if err != nil {
 				return filepath.Base(dir)
 			}
-			for _, line := range strings.Split(string(data), "\n") {
-				line = strings.TrimSpace(line)
-				if strings.Contains(line, "<artifactId>") {
-					start := strings.Index(line, ">")
-					end := strings.LastIndex(line, "<")
-					if start >= 0 && end > start {
-						return line[start+1 : end]
-					}
-				}
+			var pom struct {
+				ArtifactID string `xml:"artifactId"`
+			}
+			if err := xml.Unmarshal(data, &pom); err == nil && strings.TrimSpace(pom.ArtifactID) != "" {
+				return strings.TrimSpace(pom.ArtifactID)
 			}
 			return filepath.Base(dir)
 		}
@@ -37,8 +34,10 @@ func JavaProjectName(dir string) string {
 			parts := strings.SplitN(line, "=", 2)
 			if len(parts) == 2 {
 				name := strings.TrimSpace(parts[1])
-				name = strings.Trim(name, `"`)
-				return name
+				name = strings.Trim(name, `"'`)
+				if name != "" {
+					return name
+				}
 			}
 		}
 	}
@@ -75,7 +74,7 @@ func applyJava(f *fiat.File, t *fiat.Target) {
 	if strings.Contains(bt, "gradle") || bt == "./gradlew" {
 		setDefaultVar(f.Vars, "GRADLE", bt)
 		if t.Sources == "" {
-			t.Sources = "*.java *.kt build.gradle.kts build.gradle settings.gradle.kts settings.gradle"
+			t.Sources = "*.java *.kt src/**/*.java src/**/*.kt build.gradle.kts build.gradle settings.gradle.kts settings.gradle"
 		}
 		t.Bin = expandBin(f, t, "build/libs")
 		if len(t.Cmds) == 0 {
@@ -84,7 +83,7 @@ func applyJava(f *fiat.File, t *fiat.Target) {
 	} else {
 		setDefaultVar(f.Vars, "MVN", bt)
 		if t.Sources == "" {
-			t.Sources = "*.java *.kt pom.xml"
+			t.Sources = "*.java *.kt src/**/*.java src/**/*.kt pom.xml"
 		}
 		t.Bin = expandBin(f, t, "target")
 		if len(t.Cmds) == 0 {

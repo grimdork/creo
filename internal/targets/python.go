@@ -27,10 +27,10 @@ func ProjectName(dir string) string {
 			}
 			if strings.HasPrefix(line, "name") {
 				parts := strings.SplitN(line, "=", 2)
-				if len(parts) == 2 {
-					name := strings.TrimSpace(parts[1])
-					name = strings.Trim(name, "'\"")
-					return name
+				if len(parts) == 2 && strings.TrimSpace(parts[0]) == "name" {
+					if name := stripTOMLValue(parts[1]); name != "" {
+						return name
+					}
 				}
 			}
 		}
@@ -47,12 +47,16 @@ func applyPython(f *fiat.File, t *fiat.Target) {
 	setDefaultVar(f.Vars, "UV", "uv")
 
 	if t.Sources == "" {
-		t.Sources = "*.py pyproject.toml setup.py setup.cfg"
+		t.Sources = "*.py src/**/*.py pyproject.toml setup.py setup.cfg"
 	}
 
 	t.Bin = expandBin(f, t, "src")
 
 	if len(t.Cmds) == 0 {
-		t.Cmds = append(t.Cmds, "$UV sync --frozen")
+		if _, err := os.Stat(filepath.Join(absDir, "uv.lock")); err == nil {
+			t.Cmds = append(t.Cmds, "$UV sync --frozen")
+		} else {
+			t.Cmds = append(t.Cmds, "$UV sync")
+		}
 	}
 }

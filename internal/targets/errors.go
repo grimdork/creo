@@ -1,14 +1,12 @@
 package targets
 
 const (
-	errGoModInit    = "go mod init: %s"
-	errCargoInit    = "cargo init: %s"
+	errGoModInit    = "go mod init: %w: %s"
+	errCargoInit    = "cargo init: %w: %s"
 	errUnknownLang  = "%s: unknown language %q"
 	errCreating     = "creating %s: %w"
-	errWriting      = "writing %s: %w"
-	errRemoving     = "removing %s: %w"
-	errGofmt        = "gofmt: %s"
-	errGoImports    = "goimports: %s"
-	errGoModTidy    = "go mod tidy: %s"
+	errGofmt        = "gofmt: %w: %s"
+	errGoImports    = "goimports: %w: %s"
+	errGoModTidy    = "go mod tidy: %w: %s"
 	errRemovingCreo = "removing .creo: %w"
 )

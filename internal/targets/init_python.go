@@ -25,9 +25,10 @@ func InitPython(dir string, force, verbose bool) ([]string, error) {
 	}
 
 	_, proj := absDirName(dir)
+	pkgName := sanitiseIdent(proj)
 
-	pyproject := `[project]
-name = "` + proj + `"
+	pyproject := fmt.Sprintf(`[project]
+name = %q
 version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = []
@@ -35,32 +36,32 @@ dependencies = []
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
-`
+`, proj)
 	if err := tryWrite(filepath.Join(dir, "pyproject.toml"), pyproject,
 		force, verbose, "pyproject.toml"); err != nil {
 		return nil, err
 	}
 
-	srcDir := filepath.Join(dir, "src", proj)
+	srcDir := filepath.Join(dir, "src", pkgName)
 	if err := os.MkdirAll(srcDir, 0755); err != nil {
-		return nil, fmt.Errorf(errCreating, "src/"+proj, err)
+		return nil, fmt.Errorf(errCreating, "src/"+pkgName, err)
 	}
 
-	initContent := `def main() -> None:
-    print("hello from ` + proj + `")
+	initContent := fmt.Sprintf(`def main() -> None:
+    print(%q)
 
 
 if __name__ == "__main__":
     main()
-`
+`, "hello from "+proj)
 	initPath := filepath.Join(srcDir, "main.py")
-	if err := tryWrite(initPath, initContent, force, verbose, "src/"+proj+"/main.py"); err != nil {
+	if err := tryWrite(initPath, initContent, force, verbose, "src/"+pkgName+"/main.py"); err != nil {
 		return nil, err
 	}
 
 	emptyInit := ""
 	emptyInitPath := filepath.Join(srcDir, "__init__.py")
-	if err := tryWrite(emptyInitPath, emptyInit, force, verbose, "src/"+proj+"/__init__.py"); err != nil {
+	if err := tryWrite(emptyInitPath, emptyInit, force, verbose, "src/"+pkgName+"/__init__.py"); err != nil {
 		return nil, err
 	}
 
