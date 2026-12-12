@@ -71,12 +71,16 @@ func renderSVG(f *fiat.File, dir string, checkStatus bool) (string, error) {
 		compLayer(t.Name, util.NewSet[string]())
 	}
 
+	maxLayer := 0
 	for name, l := range layerOf {
 		layers[l] = append(layers[l], name)
+		if l > maxLayer {
+			maxLayer = l
+		}
 	}
 
 	maxW := 0
-	numLayers := len(layers)
+	numLayers := maxLayer + 1
 	for l := 0; l < numLayers; l++ {
 		names := layers[l]
 		if len(names) > maxW {

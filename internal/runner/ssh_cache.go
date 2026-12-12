@@ -59,11 +59,20 @@ func parseRemoteCacheURL(raw string) (*remoteCache, error) {
 	if user == "" || host == "" {
 		return nil, fmt.Errorf("cache URL %q: missing user or host", raw)
 	}
+	if strings.HasPrefix(user, "-") || strings.HasPrefix(host, "-") {
+		return nil, fmt.Errorf("cache URL %q: user and host must not start with '-'", raw)
+	}
+	if strings.ContainsAny(user+host, " \t\r\n;'\"`$|&<>()") {
+		return nil, fmt.Errorf("cache URL %q: invalid characters in user or host", raw)
+	}
 	if user == "root" {
 		return nil, fmt.Errorf("SSH cache does not allow root connections: %s", raw)
 	}
 	if path == "" {
 		path = ".creo/cache"
+	}
+	if strings.ContainsAny(path, "\r\n;'\"`$|&<>()") || strings.Contains(path, "..") {
+		return nil, fmt.Errorf("cache URL %q: invalid characters in remote path", raw)
 	}
 
 	return &remoteCache{user: user, host: host, path: path}, nil
@@ -88,7 +97,7 @@ func (r *remoteCache) remotePath(elem ...string) string {
 }
 
 func rsyncArgs() []string {
-	return []string{"-az", "-e", "ssh"}
+	return []string{"-az", "-s", "-e", "ssh", "--"}
 }
 
 func (r *remoteCache) fetchManifest(comboKey string, sources, cmds []string) (string, bool) {
@@ -124,11 +133,13 @@ func (r *remoteCache) fetchManifest(comboKey string, sources, cmds []string) (st
 	return key, true
 }
 
-func (r *remoteCache) downloadArtifacts(hash, comboKey, localDir string) error {
-	remoteDir := r.remotePath(comboKey+"_"+hash) + "/"
-	localDir = filepath.Clean(localDir) + "/"
-
-	args := append(rsyncArgs(), remoteDir, localDir)
+func (r *remoteCache) downloadArtifacts(hash, comboKey, localBin string) error {
+	localDir := filepath.Dir(localBin)
+	if err := os.MkdirAll(localDir, 0755); err != nil {
+		return fmt.Errorf("creating dir %s: %w", localDir, err)
+	}
+	remoteFile := r.remotePath(comboKey+"_"+hash, filepath.Base(localBin))
+	args := []string{"-pz", "-s", "-e", "ssh", "--", remoteFile, localBin}
 	cmd := exec.Command("rsync", args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -167,7 +178,8 @@ func shellQuote(s string) string {
 }
 
 func remoteEnsureDir(r *remoteCache, dir string) {
-	remoteDir := filepath.Join(r.path, dir)
+	safeDir := sanitisePathComponent(dir)
+	remoteDir := strings.TrimRight(r.path, "/") + "/" + safeDir
 	mkdirCmd := exec.Command("ssh", "--", r.user+"@"+r.host, "mkdir -p "+shellQuote(remoteDir))
 	if err := mkdirCmd.Run(); err != nil {
 		fx.Fprint(os.Stderr, "  {warning}remote mkdir {:q}: {}{@}\n", remoteDir, err)
@@ -188,7 +200,7 @@ func pullAndSave(remoteURL, hash, comboKey, localBin string) bool {
 	if err != nil {
 		return false
 	}
-	if err := remote.downloadArtifacts(hash, comboKey, filepath.Dir(localBin)); err != nil {
+	if err := remote.downloadArtifacts(hash, comboKey, localBin); err != nil {
 		fx.Fprint(os.Stderr, "  {warning}remote cache pull: {}{@}\n", err)
 		return false
 	}

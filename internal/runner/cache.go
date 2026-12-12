@@ -57,6 +57,23 @@ func CleanCache(dir string) error {
 	return nil
 }
 
+func expandedCmds(f *fiat.File, t *fiat.Target, arch, osval string, outputs *Outputs) []string {
+	cv := baseComboVars(f, t, arch, osval, outputs)
+	if t.Bin != "" {
+		cv["bin"] = &fiat.Var{Name: "bin", Value: fiat.Expand(t.Bin, cv, 0)}
+	}
+	if t.Sources != "" {
+		cv["sources"] = &fiat.Var{Name: "sources", Value: fiat.Expand(t.Sources, cv, 0)}
+	}
+	out := make([]string, len(t.Cmds)+2)
+	out[0] = "arch=" + arch
+	out[1] = "os=" + osval
+	for i, cmd := range t.Cmds {
+		out[i+2] = fiat.Expand(cmd, cv, 0)
+	}
+	return out
+}
+
 func computeCacheKey(sources []string, cmds []string) (string, error) {
 	sorted := make([]string, len(sources))
 	copy(sorted, sources)

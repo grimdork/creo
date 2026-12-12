@@ -47,6 +47,7 @@ func RunRecursive(dir string, targetName string, opts RunOpts) error {
 			if opts.Verbose {
 				fx.Fprint(os.Stderr, "  {warning}{}: {}{@}\n", path, err)
 			}
+			walkErr = append(walkErr, fmt.Errorf("%s: %w", path, err))
 			return nil
 		}
 		if !d.IsDir() {

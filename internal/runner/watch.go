@@ -34,7 +34,7 @@ func RunWatch(f *fiat.File, name string, opts RunOpts) {
 
 	fx.Println(`{cyan}Watching target "{}" for changes...{@}`, name)
 
-	prevHash := fileHash(t, f, dir)
+	prevHash, _ := fileHash(t, f, dir)
 
 	ticker := time.NewTicker(1 * time.Second)
 	defer ticker.Stop()
@@ -65,7 +65,13 @@ func RunWatch(f *fiat.File, name string, opts RunOpts) {
 			continue
 		}
 
-		curHash := fileHash(curT, curFiat, dir)
+		curHash, hashErr := fileHash(curT, curFiat, dir)
+		if hashErr != nil {
+			if opts.Verbose {
+				fx.Fprint(os.Stderr, "  {warning}watch hash: {}{@}\n", hashErr)
+			}
+			continue
+		}
 
 		if curHash != prevHash {
 			fx.Println("{warning}  Change detected, rebuilding...{@}")
@@ -77,10 +83,10 @@ func RunWatch(f *fiat.File, name string, opts RunOpts) {
 	}
 }
 
-func fileHash(t *fiat.Target, f *fiat.File, dir string) string {
+func fileHash(t *fiat.Target, f *fiat.File, dir string) (string, error) {
 	paths, err := collectFilePaths(t, f, dir)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	sort.Strings(paths)
 	h := sha256.New()
@@ -94,5 +100,5 @@ func fileHash(t *fiat.Target, f *fiat.File, dir string) string {
 		h.Write(data)
 		h.Write([]byte{0})
 	}
-	return hex.EncodeToString(h.Sum(nil))
+	return hex.EncodeToString(h.Sum(nil)), nil
 }

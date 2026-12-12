@@ -19,19 +19,18 @@ func runCombo(bt *buildTask) {
 	bt.comboEnv = append(bt.comboEnv, targets.CrossEnv(bt.t.Language, bt.c.arch, bt.c.osval)...)
 
 	bt.comboVars = baseComboVars(bt.f, bt.t, bt.activeArch, bt.activeOS, bt.outputs)
+	resolvedBin := resolvePath(bt.dir, bt.c.bin)
+	comboCmds := expandedCmds(bt.f, bt.t, bt.activeArch, bt.activeOS, bt.outputs)
 
-	if !bt.opts.Rebuild && !bt.t.IsVirtual && bt.c.bin != "" && (bt.t.Sources != "" || bt.t.OCI != nil) {
-		if _, err := os.Stat(bt.c.bin); err == nil {
-			cached := bt.t.Sources == ""
-			if bt.t.Sources != "" {
-				comboKey := bt.name + "_" + bt.activeArch + "_" + bt.activeOS
-				cached = checkCache(bt.dir, comboKey, bt.sources, bt.t.Cmds)
-				if bt.opts.CacheStats != nil {
-					if cached {
-						bt.opts.CacheStats.L1Hit()
-					} else {
-						bt.opts.CacheStats.L1Miss()
-					}
+	if bt.multi && !bt.opts.Rebuild && !bt.t.IsVirtual && bt.c.bin != "" && len(bt.t.Install) == 0 && bt.t.Brew == nil && bt.t.OCI == nil && bt.t.Sources != "" {
+		if _, err := os.Stat(resolvedBin); err == nil {
+			comboKey := bt.name + "_" + bt.activeArch + "_" + bt.activeOS
+			cached := checkCache(bt.dir, comboKey, bt.sources, comboCmds)
+			if bt.opts.CacheStats != nil {
+				if cached {
+					bt.opts.CacheStats.L1Hit()
+				} else {
+					bt.opts.CacheStats.L1Miss()
 				}
 			}
 			if cached {
@@ -42,9 +41,9 @@ func runCombo(bt *buildTask) {
 				return
 			}
 		}
-		if bt.opts.CacheRemote != "" && bt.t.Sources != "" {
+		if bt.opts.CacheRemote != "" {
 			comboKey := bt.name + "_" + bt.activeArch + "_" + bt.activeOS
-			hash, ok := tryRemoteCache(bt.opts.CacheRemote, comboKey, bt.sources, bt.t.Cmds)
+			hash, ok := tryRemoteCache(bt.opts.CacheRemote, comboKey, bt.sources, comboCmds)
 			if bt.opts.CacheStats != nil {
 				if ok {
 					bt.opts.CacheStats.L2Hit()
@@ -53,8 +52,8 @@ func runCombo(bt *buildTask) {
 				}
 			}
 			if ok {
-				if pullAndSave(bt.opts.CacheRemote, hash, comboKey, bt.c.bin) {
-					if err := writeCache(bt.dir, comboKey, bt.sources, bt.t.Cmds); err != nil && bt.opts.Verbose {
+				if pullAndSave(bt.opts.CacheRemote, hash, comboKey, resolvedBin) {
+					if err := writeCache(bt.dir, comboKey, bt.sources, comboCmds); err != nil && bt.opts.Verbose {
 						fx.Fprint(os.Stderr, "  {red}{}: cache write: {}{@}\n", comboKey, err)
 					}
 					bt.outputs.Store(bt.name, bt.activeArch, bt.activeOS, bt.c.bin)
@@ -70,7 +69,7 @@ func runCombo(bt *buildTask) {
 	if bt.t.Bin != "" {
 		bt.comboVars["bin"] = &fiat.Var{Name: "bin", Value: bt.c.bin}
 		if !bt.opts.DryRun && bt.opts.Rebuild && len(bt.t.Cmds) > 0 {
-			if err := os.Remove(bt.c.bin); err != nil && !os.IsNotExist(err) && bt.opts.Verbose {
+			if err := os.Remove(resolvedBin); err != nil && !os.IsNotExist(err) && bt.opts.Verbose {
 				fx.Fprint(os.Stderr, "  {red}{}: remove binary {:q}: {}{@}\n", bt.name, bt.c.bin, err)
 			}
 		}
@@ -99,18 +98,18 @@ func runCombo(bt *buildTask) {
 	}
 
 	if !bt.opts.DryRun && len(bt.t.Cmds) > 0 && bt.t.Bin != "" {
-		if _, err := os.Stat(bt.c.bin); os.IsNotExist(err) {
+		if _, err := os.Stat(resolvedBin); os.IsNotExist(err) {
 			bt.errCh <- fmt.Errorf("%s: binary %q was not created by target %q", bt.f.Path(), bt.c.bin, bt.name)
 			return
 		}
 		bt.outputs.Store(bt.name, bt.activeArch, bt.activeOS, bt.c.bin)
 		if bt.t.Sources != "" && bt.multi {
 			comboKey := bt.name + "_" + bt.activeArch + "_" + bt.activeOS
-			if err := writeCache(bt.dir, comboKey, bt.sources, bt.t.Cmds); err != nil && bt.opts.Verbose {
+			if err := writeCache(bt.dir, comboKey, bt.sources, comboCmds); err != nil && bt.opts.Verbose {
 				fx.Fprint(os.Stderr, "  {red}{}: cache write: {}{@}\n", bt.name, err)
 			}
 			if bt.opts.CacheRemote != "" {
-				key, err := computeCacheKey(bt.sources, bt.t.Cmds)
+				key, err := computeCacheKey(bt.sources, comboCmds)
 				if err != nil {
 					if bt.opts.Verbose {
 						fx.Fprint(os.Stderr, "  {red}{}: cache key: {}{@}\n", bt.name, err)
@@ -119,7 +118,7 @@ func runCombo(bt *buildTask) {
 					bt.wg.Add(1)
 					go func() {
 						defer bt.wg.Done()
-						pushRemote(bt.opts.CacheRemote, key, comboKey, bt.c.bin, bt.dir, bt.sources, bt.t.Cmds)
+						pushRemote(bt.opts.CacheRemote, key, comboKey, resolvedBin, bt.dir, bt.sources, comboCmds)
 					}()
 				}
 			}
@@ -129,12 +128,13 @@ func runCombo(bt *buildTask) {
 	for _, inst := range bt.t.Install {
 		expanded := fiat.Expand(inst, bt.comboVars, 0)
 		expanded = os.ExpandEnv(expanded)
-		src := bt.c.bin
+		src := resolvedBin
 		dest := expanded
 		if idx := strings.IndexByte(expanded, ':'); idx >= 0 {
-			src = expanded[:idx]
+			src = resolvePath(bt.dir, expanded[:idx])
 			dest = expanded[idx+1:]
 		}
+		dest = resolvePath(bt.dir, dest)
 		if si, err := os.Stat(dest); err == nil && si.IsDir() {
 			dest = filepath.Join(dest, filepath.Base(src))
 		}

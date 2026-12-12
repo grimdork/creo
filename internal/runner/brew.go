@@ -8,12 +8,18 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/grimdork/climate/fx"
 	"github.com/grimdork/creo/internal/fiat"
 )
 
+var brewMu sync.Mutex
+
 func handleBrew(bt *buildTask) {
+	brewMu.Lock()
+	defer brewMu.Unlock()
+
 	f, t, c, comboVars, errCh, dir := bt.f, bt.t, bt.c, bt.comboVars, bt.errCh, bt.dir
 	archivePath := ""
 	for _, dep := range t.Requires {
@@ -26,8 +32,9 @@ func handleBrew(bt *buildTask) {
 	if archivePath == "" {
 		archivePath = c.bin
 	}
+	resolvedArchive := resolvePath(dir, archivePath)
 
-	shaHex, shaErr := computeSHA256(archivePath)
+	shaHex, shaErr := computeSHA256(resolvedArchive)
 	if shaErr != nil {
 		errCh <- fmt.Errorf("%s: SHA256 of %s: %w", f.Path(), archivePath, shaErr)
 		return
@@ -74,7 +81,7 @@ end
 	if outputPath == "" {
 		outputPath = filepath.Join(dir, t.Name+".rb")
 	} else {
-		outputPath = fiat.Expand(outputPath, comboVars, 0)
+		outputPath = resolvePath(dir, fiat.Expand(outputPath, comboVars, 0))
 	}
 	if err := os.MkdirAll(filepath.Dir(outputPath), 0755); err != nil {
 		errCh <- fmt.Errorf("%s: brew output dir: %w", f.Path(), err)
@@ -155,7 +162,11 @@ end
 			c := exec.Command("git", args...)
 			c.Env = gitEnv
 			if out, err := c.CombinedOutput(); err != nil {
-				errCh <- fmt.Errorf("%s: git %s: %w\n%s", f.Path(), args[0], err, strings.TrimSpace(string(out)))
+				subcmd := args[0]
+				if len(args) > 2 && args[0] == "-C" {
+					subcmd = args[2]
+				}
+				errCh <- fmt.Errorf("%s: git %s: %w\n%s", f.Path(), subcmd, err, strings.TrimSpace(string(out)))
 				return
 			}
 		}

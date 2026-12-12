@@ -3,8 +3,17 @@ package runner
 import (
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
+
+// resolvePath resolves a possibly relative path against dir.
+func resolvePath(dir, p string) string {
+	if p == "" || filepath.IsAbs(p) || dir == "" || dir == "." {
+		return p
+	}
+	return filepath.Join(dir, p)
+}
 
 // execCredHelper runs a credential helper command and returns the user:pass pair from its output.
 func execCredHelper(helper, dir string) (user, pass string, err error) {

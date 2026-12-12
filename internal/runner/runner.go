@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -46,7 +47,7 @@ func runTargetWithDeps(f *fiat.File, name string, opts RunOpts, visited, done ut
 			}
 		}
 		if len(allErrs) > 0 {
-			return fmt.Errorf("some targets failed")
+			return errors.Join(allErrs...)
 		}
 		return nil
 	}
@@ -65,6 +66,7 @@ func runTargetWithDeps(f *fiat.File, name string, opts RunOpts, visited, done ut
 	}
 
 	visited.Add(name)
+	defer visited.Remove(name)
 	dir := filepath.Dir(f.Path())
 
 	if opts.Verbose {
@@ -134,18 +136,19 @@ func runTargetWithDeps(f *fiat.File, name string, opts RunOpts, visited, done ut
 						if bp == "" || bp == "." || bp == "/" {
 							continue
 						}
-						if err := os.RemoveAll(bp); err != nil {
+						resolved := resolvePath(dir, bp)
+						if err := os.RemoveAll(resolved); err != nil {
 							if opts.Verbose {
-								fx.Fprint(os.Stderr, "  {red}{}: clean {:q}: {}{@}\n", name, bp, err)
+								fx.Fprint(os.Stderr, "  {red}{}: clean {:q}: {}{@}\n", name, resolved, err)
 							}
 						} else if opts.Verbose {
-							fx.Println(`  {success}Removed {}{@}`, bp)
+							fx.Println(`  {success}Removed {}{@}`, resolved)
 						}
 					}
 				}
 				bd := targets.BuildDir(f)
 				if bd != "" && bd != "." && bd != "/" {
-					_ = os.Remove(bd)
+					_ = os.Remove(resolvePath(dir, bd))
 				}
 			}
 			for _, pattern := range t.Tmp {
@@ -184,16 +187,19 @@ func runTargetWithDeps(f *fiat.File, name string, opts RunOpts, visited, done ut
 	oses := osOrEmpty(t.OS)
 	multi := len(archs) > 1 || len(oses) > 1
 
+	var singleCmds []string
 	if !t.IsVirtual && !multi && t.Bin != "" {
 		existsBinPath = fiat.ExpandWithTarget(t.Bin, f.Vars, t)
+		singleCmds = expandedCmds(f, t, ensureArch(archs[0]), ensureOS(oses[0]), outputs)
 	}
 	if !t.IsVirtual && !multi && !opts.Rebuild && t.Bin != "" && (t.Sources != "" || t.OCI != nil) {
-		if _, err := os.Stat(existsBinPath); err == nil {
+		resolvedBin := resolvePath(dir, existsBinPath)
+		if _, err := os.Stat(resolvedBin); err == nil {
 			needsRun = false
 			if len(sources) == 0 && t.Sources != "" {
 				needsRun = true
 			} else if t.Sources != "" {
-				l1ok := checkCache(dir, name, sources, t.Cmds)
+				l1ok := checkCache(dir, name, sources, singleCmds)
 				if opts.CacheStats != nil {
 					if l1ok {
 						opts.CacheStats.L1Hit()
@@ -207,7 +213,7 @@ func runTargetWithDeps(f *fiat.File, name string, opts RunOpts, visited, done ut
 			}
 		}
 		if needsRun && opts.CacheRemote != "" && t.Sources != "" {
-			hash, ok := tryRemoteCache(opts.CacheRemote, name, sources, t.Cmds)
+			hash, ok := tryRemoteCache(opts.CacheRemote, name, sources, singleCmds)
 			if opts.CacheStats != nil {
 				if ok {
 					opts.CacheStats.L2Hit()
@@ -216,8 +222,8 @@ func runTargetWithDeps(f *fiat.File, name string, opts RunOpts, visited, done ut
 				}
 			}
 			if ok {
-				if pullAndSave(opts.CacheRemote, hash, name, existsBinPath) {
-					if err := writeCache(dir, name, sources, t.Cmds); err != nil && opts.Verbose {
+				if pullAndSave(opts.CacheRemote, hash, name, resolvedBin) {
+					if err := writeCache(dir, name, sources, singleCmds); err != nil && opts.Verbose {
 						fx.Fprint(os.Stderr, "  {red}{}: cache write: {}{@}\n", name, err)
 					}
 					needsRun = false
@@ -253,39 +259,35 @@ func runTargetWithDeps(f *fiat.File, name string, opts RunOpts, visited, done ut
 			}
 		}
 
-		allExist := !t.IsVirtual && !opts.Rebuild && t.Bin != "" && len(t.Install) == 0
-		if allExist && t.Sources == "" && t.OCI == nil {
-			existsBinPath = fiat.ExpandWithTarget(t.Bin, f.Vars, t)
-			if _, err := os.Stat(existsBinPath); os.IsNotExist(err) {
-				allExist = false
-			}
-		}
-		if allExist && t.Sources != "" {
-			allExist = false
-			existsBinPath = fiat.ExpandWithTarget(t.Bin, f.Vars, t)
-			if _, err := os.Stat(existsBinPath); err == nil {
-				if len(sources) > 0 && checkCache(dir, name, sources, t.Cmds) {
-					allExist = true
+		allExist := !t.IsVirtual && !opts.Rebuild && t.Bin != "" && len(t.Install) == 0 && t.Brew == nil
+		if allExist {
+			for _, c := range combos {
+				resolvedBin := resolvePath(dir, c.bin)
+				if _, err := os.Stat(resolvedBin); err != nil {
+					allExist = false
+					break
 				}
-			}
-		} else if allExist && t.OCI != nil {
-			allExist = false
-			existsBinPath = fiat.ExpandWithTarget(t.Bin, f.Vars, t)
-			if _, err := os.Stat(existsBinPath); err == nil {
-				allExist = true
+				if t.Sources != "" {
+					if len(sources) == 0 {
+						allExist = false
+						break
+					}
+					a := ensureArch(c.arch)
+					o := ensureOS(c.osval)
+					keyName := name
+					if multi {
+						keyName = name + "_" + a + "_" + o
+					}
+					if !checkCache(dir, keyName, sources, expandedCmds(f, t, a, o, outputs)) {
+						allExist = false
+						break
+					}
+				}
 			}
 		}
 		if allExist {
-			if t.Bin != "" {
-				for _, arch := range archs {
-					for _, osval := range oses {
-						a := ensureArch(arch)
-						o := ensureOS(osval)
-						cv := baseComboVars(f, t, a, o, outputs)
-						bp := fiat.Expand(t.Bin, cv, 0)
-						outputs.Store(name, a, o, bp)
-					}
-				}
+			for _, c := range combos {
+				outputs.Store(name, ensureArch(c.arch), ensureOS(c.osval), c.bin)
 			}
 			if t.Sources != "" {
 				fx.Println(`{warning}Target "{}": up to date (cached){@}`, name)
@@ -345,21 +347,21 @@ func runTargetWithDeps(f *fiat.File, name string, opts RunOpts, visited, done ut
 			if !opts.KeepGoing {
 				return errs[0]
 			}
-			return fmt.Errorf("some combos failed")
+			return errors.Join(errs...)
 		}
 
 		if needsRun && !opts.DryRun && !t.IsVirtual && !multi && t.Bin != "" && t.Sources != "" {
-			if err := writeCache(dir, name, sources, t.Cmds); err != nil && opts.Verbose {
+			if err := writeCache(dir, name, sources, singleCmds); err != nil && opts.Verbose {
 				fx.Fprint(os.Stderr, "  {red}{}: cache write: {}{@}\n", name, err)
 			}
 			if opts.CacheRemote != "" {
-				key, err := computeCacheKey(sources, t.Cmds)
+				key, err := computeCacheKey(sources, singleCmds)
 				if err != nil {
 					if opts.Verbose {
 						fx.Fprint(os.Stderr, "  {red}{}: cache key: {}{@}\n", name, err)
 					}
 				} else {
-					pushRemote(opts.CacheRemote, key, name, existsBinPath, dir, sources, t.Cmds)
+					pushRemote(opts.CacheRemote, key, name, resolvePath(dir, existsBinPath), dir, sources, singleCmds)
 				}
 			}
 		}
@@ -398,6 +400,9 @@ func runTargetWithDeps(f *fiat.File, name string, opts RunOpts, visited, done ut
 			opts.Results.Add(t.Name, "SKIPPED", 0, nil)
 		}
 	} else {
+		if t.Bin != "" {
+			outputs.Store(name, ensureArch(archs[0]), ensureOS(oses[0]), existsBinPath)
+		}
 		fx.Println(`{warning}Target "{}": binary "{}" already exists. Skipping.{@}`, name, existsBinPath)
 		if opts.Results != nil {
 			opts.Results.Add(t.Name, "SKIPPED", 0, nil)

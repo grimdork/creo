@@ -35,7 +35,7 @@ func targetStatus(f *fiat.File, t *fiat.Target, dir string) string {
 	if t.Sources == "" || t.Bin == "" {
 		return ""
 	}
-	bin := fiat.ExpandWithTarget(t.Bin, f.Vars, t)
+	bin := resolvePath(dir, fiat.ExpandWithTarget(t.Bin, f.Vars, t))
 	if _, err := os.Stat(bin); err != nil {
 		if _, err := os.Stat(cachePath(dir, t.Name)); err == nil {
 			return "stale"
@@ -49,7 +49,10 @@ func targetStatus(f *fiat.File, t *fiat.Target, dir string) string {
 	if err != nil {
 		return "stale"
 	}
-	if checkCache(dir, t.Name, sources, t.Cmds) {
+	archs := archOrEmpty(t.Arch)
+	oses := osOrEmpty(t.OS)
+	cmds := expandedCmds(f, t, ensureArch(archs[0]), ensureOS(oses[0]), &Outputs{m: make(map[string]string)})
+	if checkCache(dir, t.Name, sources, cmds) {
 		return "cached"
 	}
 	return "stale"
